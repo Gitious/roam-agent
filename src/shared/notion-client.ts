@@ -273,10 +273,46 @@ const targetsCache = new Map<
 
 type AnyProps = Record<string, { type: string; name?: string; [k: string]: unknown }>;
 
+type RelCfg = { data_source_id?: string; database_id?: string };
+
+/** databases.retrieve → first data source id; cached. Lets us resolve a
+ * relation that only carries `database_id` (Notion's 2025-09 data-source
+ * split can omit `data_source_id` on newer/UI/AI-created relations). */
+const dbToDsCache = new Map<string, string | undefined>();
+async function dbToDataSourceId(
+	databaseId: string | undefined,
+): Promise<string | undefined> {
+	if (!databaseId) return undefined;
+	if (dbToDsCache.has(databaseId)) return dbToDsCache.get(databaseId);
+	let dsId: string | undefined;
+	try {
+		const db = (await getNotionClient().databases.retrieve({
+			database_id: databaseId,
+		})) as { data_sources?: Array<{ id: string }> };
+		dsId = db.data_sources?.[0]?.id;
+	} catch (err) {
+		console.warn(
+			`dbToDataSourceId: could not resolve database ${databaseId}: ${
+				err instanceof Error ? err.message : String(err)
+			}`,
+		);
+	}
+	dbToDsCache.set(databaseId, dsId);
+	return dsId;
+}
+
+/** Target data source id for a relation: prefer data_source_id, else
+ * resolve from database_id. */
+async function relTargetDsId(rel: RelCfg | undefined): Promise<string | undefined> {
+	if (!rel) return undefined;
+	return rel.data_source_id ?? (await dbToDataSourceId(rel.database_id));
+}
+
 function indexSchemaProps(
 	dataSourceId: string,
 	properties: AnyProps,
 	tripsDataSourceId: string,
+	tripsDatabaseId: string,
 ): TargetSchema {
 	let titleProp = "Name";
 	let tripRelationProp: string | undefined;
@@ -286,8 +322,13 @@ function indexSchemaProps(
 		(byType[cfg.type] ??= []).push(name);
 		if (cfg.type === "title") titleProp = name;
 		if (cfg.type === "relation") {
-			const rel = cfg.relation as { data_source_id?: string } | undefined;
-			if (rel?.data_source_id === tripsDataSourceId) tripRelationProp = name;
+			const rel = cfg.relation as RelCfg | undefined;
+			if (
+				(rel?.data_source_id && rel.data_source_id === tripsDataSourceId) ||
+				(rel?.database_id && rel.database_id === tripsDatabaseId)
+			) {
+				tripRelationProp = name;
+			}
 		}
 	}
 	return { dataSourceId, titleProp, tripRelationProp, byType };
@@ -296,11 +337,17 @@ function indexSchemaProps(
 async function retrieveSchema(
 	dataSourceId: string,
 	tripsDataSourceId: string,
+	tripsDatabaseId: string,
 ): Promise<TargetSchema> {
 	const notion = getNotionClient();
 	const ds = await notion.dataSources.retrieve({ data_source_id: dataSourceId });
 	const properties = (ds as { properties?: AnyProps }).properties ?? {};
-	return indexSchemaProps(dataSourceId, properties, tripsDataSourceId);
+	return indexSchemaProps(
+		dataSourceId,
+		properties,
+		tripsDataSourceId,
+		tripsDatabaseId,
+	);
 }
 
 /**
@@ -314,12 +361,15 @@ async function resolveTargets(tripPageId: string): Promise<{
 	const notion = getNotionClient();
 	const page = (await notion.pages.retrieve({
 		page_id: tripPageId,
-	})) as { parent?: { type?: string; data_source_id?: string } };
+	})) as {
+		parent?: { type?: string; data_source_id?: string; database_id?: string };
+	};
 
 	const tripsDataSourceId =
 		page.parent?.type === "data_source_id" && page.parent.data_source_id
 			? page.parent.data_source_id
 			: "";
+	const tripsDatabaseId = page.parent?.database_id ?? "";
 
 	if (!tripsDataSourceId) {
 		throw new Error(
@@ -337,48 +387,86 @@ async function resolveTargets(tripPageId: string): Promise<{
 	});
 	const props = (tripsDs as { properties?: AnyProps }).properties ?? {};
 
-	let itineraryDsId = process.env.NOTION_ITINERARY_DAYS_DS;
-	let packingDsId = process.env.NOTION_PACKING_LISTS_DS;
-	let petProfilesDsId = process.env.NOTION_PET_PROFILES_DS;
-	let peopleDsId = process.env.NOTION_PEOPLE_DS;
-
+	// Classify Trips relation properties into buckets by name. Store the
+	// relation cfg; resolve its data source id afterwards (so a relation
+	// that only carries database_id still resolves).
+	const bucketRel: Record<string, RelCfg | undefined> = {};
+	const seen: string[] = [];
 	for (const [name, cfg] of Object.entries(props)) {
 		if (cfg.type !== "relation") continue;
-		const rel = cfg.relation as { data_source_id?: string } | undefined;
-		if (!rel?.data_source_id) continue;
+		const rel = cfg.relation as RelCfg | undefined;
 		const lower = name.toLowerCase();
-		if (!itineraryDsId && lower.includes("itinerar")) {
-			itineraryDsId = rel.data_source_id;
+		seen.push(
+			`${name}[ds=${rel?.data_source_id ? "y" : "n"},db=${rel?.database_id ? "y" : "n"}]`,
+		);
+		if (!bucketRel.itinerary && lower.includes("itinerar")) {
+			bucketRel.itinerary = rel;
 		} else if (
-			!packingDsId &&
+			!bucketRel.packing &&
 			(lower.includes("packing") || lower.includes("pack list"))
 		) {
-			packingDsId = rel.data_source_id;
-		} else if (!petProfilesDsId && lower.includes("pet")) {
-			petProfilesDsId = rel.data_source_id;
+			bucketRel.packing = rel;
+		} else if (!bucketRel.pet && lower.includes("pet")) {
+			bucketRel.pet = rel;
 		} else if (
-			!peopleDsId &&
-			(lower.includes("people") || lower.includes("person"))
+			!bucketRel.people &&
+			(lower.includes("people") ||
+				lower.includes("person") ||
+				lower.includes("traveler") ||
+				lower.includes("guest") ||
+				lower.includes("companion") ||
+				lower.includes("member") ||
+				lower.includes("attendee"))
 		) {
-			peopleDsId = rel.data_source_id;
+			bucketRel.people = rel;
 		}
 	}
+	console.log(
+		`resolveTargets: trips ds=${tripsDataSourceId} db=${tripsDatabaseId}; relation props seen: ${
+			seen.join(", ") || "(none)"
+		}; matched: itinerary=${!!bucketRel.itinerary} packing=${!!bucketRel.packing} pet=${!!bucketRel.pet} people=${!!bucketRel.people}`,
+	);
+
+	const itineraryDsId =
+		process.env.NOTION_ITINERARY_DAYS_DS ??
+		(await relTargetDsId(bucketRel.itinerary));
+	const packingDsId =
+		process.env.NOTION_PACKING_LISTS_DS ??
+		(await relTargetDsId(bucketRel.packing));
+	const petProfilesDsId =
+		process.env.NOTION_PET_PROFILES_DS ??
+		(await relTargetDsId(bucketRel.pet));
+	const peopleDsId =
+		process.env.NOTION_PEOPLE_DS ?? (await relTargetDsId(bucketRel.people));
 
 	const targets: ResolvedTargets = {};
 	if (itineraryDsId) {
-		targets.itineraryDays = await retrieveSchema(itineraryDsId, tripsDataSourceId);
+		targets.itineraryDays = await retrieveSchema(
+			itineraryDsId,
+			tripsDataSourceId,
+			tripsDatabaseId,
+		);
 	}
 	if (packingDsId) {
-		targets.packingLists = await retrieveSchema(packingDsId, tripsDataSourceId);
+		targets.packingLists = await retrieveSchema(
+			packingDsId,
+			tripsDataSourceId,
+			tripsDatabaseId,
+		);
 	}
 	if (petProfilesDsId) {
 		targets.petProfiles = await retrieveSchema(
 			petProfilesDsId,
 			tripsDataSourceId,
+			tripsDatabaseId,
 		);
 	}
 	if (peopleDsId) {
-		targets.people = await retrieveSchema(peopleDsId, tripsDataSourceId);
+		targets.people = await retrieveSchema(
+			peopleDsId,
+			tripsDataSourceId,
+			tripsDatabaseId,
+		);
 	}
 
 	targetsCache.set(tripsDataSourceId, { targets, at: Date.now() });
