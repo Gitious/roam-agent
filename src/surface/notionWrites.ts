@@ -1,6 +1,6 @@
 /**
  * Persists a planTrip result into Notion: one page per itinerary day
- * (with stops, weather alerts, restaurant bullets, and the Maps URL) and
+ * (with stops, weather alerts, rich restaurant cards, and the Maps URL) and
  * one page per packing list, all related back to the Trip row. After the
  * day and packing writes, a best-effort concierge "hero summary" callout is
  * written to the top of the Trip page (failures here never block the write).

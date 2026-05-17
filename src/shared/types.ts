@@ -126,6 +126,11 @@ export interface RestaurantPick {
 	redditQuote?: string;
 	address: string;
 	mapsUrl: string;
+	/** Rich-card fields (Feature 1). All optional — the model may omit any. */
+	photoUrl?: string;
+	menuItems?: string[];
+	hours?: string;
+	bookingUrl?: string;
 }
 
 export interface ScenicDetour {

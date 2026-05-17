@@ -748,6 +748,93 @@ function dayTitle(day: ItineraryDay): string {
 	return `Day ${day.dayNumber}: ${route}`;
 }
 
+/**
+ * True only for a syntactically valid http(s) URL. Used to gate the external
+ * image / booking link so a hallucinated or empty photoUrl can never make
+ * Notion reject the whole itinerary-day page create.
+ */
+export function isRenderableUrl(u: string | undefined): boolean {
+	if (!u) return false;
+	try {
+		const p = new URL(u);
+		return p.protocol === "https:" || p.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Magazine-style card for one restaurant pick: optional hero image, a
+ * name/rating heading, the pick rationale, an optional Reddit pull-quote, a
+ * bulleted signature menu, and an address · hours · book · map info line.
+ * Every rich field is optional — a pick with only the legacy fields still
+ * renders cleanly (heading + rationale + map), so this is backward safe.
+ */
+export function restaurantCardBlocks(r: RestaurantPick): Json[] {
+	const blocks: Json[] = [];
+
+	if (isRenderableUrl(r.photoUrl)) {
+		blocks.push({
+			object: "block",
+			type: "image",
+			image: { type: "external", external: { url: r.photoUrl } },
+		});
+	}
+
+	const flags = r.dietaryFlags.length
+		? `  ·  ${r.dietaryFlags.join(", ")}`
+		: "";
+	blocks.push({
+		object: "block",
+		type: "heading_3",
+		heading_3: {
+			rich_text: [
+				rt(`${r.name}  —  ⭐ ${r.rating} (${r.reviewCount})${flags}`),
+			],
+		},
+	});
+
+	if (r.whyWePickedIt) blocks.push(para(r.whyWePickedIt));
+	if (r.redditQuote) {
+		blocks.push({
+			object: "block",
+			type: "quote",
+			quote: { rich_text: [rt(r.redditQuote)] },
+		});
+	}
+
+	for (const item of r.menuItems ?? []) {
+		if (item) blocks.push(bullet([rt(item)]));
+	}
+
+	const info: Json[] = [];
+	const sep = () => {
+		if (info.length) info.push(rt("   ·   "));
+	};
+	if (r.address) info.push(rt(`📍 ${r.address}`));
+	if (r.hours) {
+		sep();
+		info.push(rt(`🕒 ${r.hours}`));
+	}
+	if (isRenderableUrl(r.bookingUrl)) {
+		sep();
+		info.push(rt("Book a table ↗", r.bookingUrl));
+	}
+	if (r.mapsUrl) {
+		sep();
+		info.push(rt("Map ↗", r.mapsUrl));
+	}
+	if (info.length) {
+		blocks.push({
+			object: "block",
+			type: "paragraph",
+			paragraph: { rich_text: info },
+		});
+	}
+
+	return blocks;
+}
+
 function dayBlocks(day: ItineraryDay, restaurants: RestaurantPick[]): Json[] {
 	const blocks: Json[] = [];
 	const driveH = (day.driveTimeWithTrafficMinutes / 60).toFixed(1);
@@ -779,12 +866,7 @@ function dayBlocks(day: ItineraryDay, restaurants: RestaurantPick[]): Json[] {
 	if (restaurants.length > 0) {
 		blocks.push(heading("Restaurants"));
 		for (const r of restaurants) {
-			const flags = r.dietaryFlags.length ? ` [${r.dietaryFlags.join(", ")}]` : "";
-			const spans: Json[] = [
-				rt(`${r.name}${flags} — ⭐ ${r.rating} (${r.reviewCount}) · ${r.whyWePickedIt}`),
-			];
-			if (r.mapsUrl) spans.push(rt("  ↗ map", r.mapsUrl));
-			blocks.push(bullet(spans));
+			blocks.push(...restaurantCardBlocks(r));
 		}
 	}
 
