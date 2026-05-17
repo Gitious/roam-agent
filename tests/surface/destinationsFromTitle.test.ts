@@ -3,6 +3,7 @@ import {
 	destinationsFromTitle,
 	enrichBriefDestinations,
 	normalizeBriefPets,
+	normalizeBriefTravelers,
 	withRoutingPolicy,
 } from "../../src/shared/notion-client.js";
 import type { TripBrief } from "../../src/shared/types.js";
@@ -149,6 +150,55 @@ describe("normalizeBriefPets", () => {
 		];
 		// no real-named pet survives → keep original rather than empty it
 		expect(normalizeBriefPets(brief({ pets })).pets).toHaveLength(2);
+	});
+});
+
+describe("normalizeBriefTravelers", () => {
+	it("splits 'Name (dietary)' into a clean name + dietary list", () => {
+		const b = normalizeBriefTravelers(
+			brief({
+				travelers: [
+					{ name: "Varun (vegetarian)" },
+					{ name: "Iman (gluten_free)" },
+				],
+			}),
+		);
+		expect(b.travelers[0]).toMatchObject({
+			name: "Varun",
+			dietary: ["vegetarian"],
+		});
+		expect(b.travelers[1]).toMatchObject({
+			name: "Iman",
+			dietary: ["gluten_free"],
+		});
+	});
+
+	it("handles multi-diet and normalizes 'gluten free' → gluten_free", () => {
+		const b = normalizeBriefTravelers(
+			brief({ travelers: [{ name: "Sam (vegan, gluten free)" }] }),
+		);
+		expect(b.travelers[0].name).toBe("Sam");
+		expect(b.travelers[0].dietary).toEqual(["vegan", "gluten_free"]);
+	});
+
+	it("extracts non-diet tokens as per-person interests", () => {
+		const b = normalizeBriefTravelers(
+			brief({
+				travelers: [{ name: "Varun (vegetarian, hiking, photography)" }],
+			}),
+		);
+		const t = b.travelers[0] as typeof b.travelers[0] & {
+			interests?: string[];
+		};
+		expect(t.name).toBe("Varun");
+		expect(t.dietary).toEqual(["vegetarian"]);
+		expect(t.interests).toEqual(["hiking", "photography"]);
+	});
+
+	it("leaves a plain name untouched", () => {
+		const b = normalizeBriefTravelers(brief({ travelers: [{ name: "Alex" }] }));
+		expect(b.travelers[0].name).toBe("Alex");
+		expect(b.travelers[0].dietary).toBeUndefined();
 	});
 });
 

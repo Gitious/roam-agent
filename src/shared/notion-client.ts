@@ -21,11 +21,13 @@
 
 import { Client } from "@notionhq/client";
 import type {
+	Dietary,
 	GeoPoint,
 	ItineraryDay,
 	PackingList,
 	PetProfile,
 	RestaurantPick,
+	Traveler,
 	TripBrief,
 } from "./types.js";
 import { parseTripPage } from "../tools/parseTripPage.js";
@@ -234,7 +236,9 @@ export async function getTripById(pageId: string): Promise<TripBrief> {
 	const notion = getNotionClient();
 	const page = await notion.pages.retrieve({ page_id: pageId });
 	return withRoutingPolicy(
-		normalizeBriefPets(enrichBriefDestinations(parseTripPage(page))),
+		normalizeBriefTravelers(
+			normalizeBriefPets(enrichBriefDestinations(parseTripPage(page))),
+		),
 	);
 }
 
@@ -254,6 +258,7 @@ interface ResolvedTargets {
 	itineraryDays?: TargetSchema;
 	packingLists?: TargetSchema;
 	petProfiles?: TargetSchema;
+	people?: TargetSchema;
 }
 
 const targetsCache = new Map<string, ResolvedTargets>();
@@ -325,6 +330,7 @@ async function resolveTargets(tripPageId: string): Promise<{
 	let itineraryDsId = process.env.NOTION_ITINERARY_DAYS_DS;
 	let packingDsId = process.env.NOTION_PACKING_LISTS_DS;
 	let petProfilesDsId = process.env.NOTION_PET_PROFILES_DS;
+	let peopleDsId = process.env.NOTION_PEOPLE_DS;
 
 	for (const [name, cfg] of Object.entries(props)) {
 		if (cfg.type !== "relation") continue;
@@ -340,6 +346,11 @@ async function resolveTargets(tripPageId: string): Promise<{
 			packingDsId = rel.data_source_id;
 		} else if (!petProfilesDsId && lower.includes("pet")) {
 			petProfilesDsId = rel.data_source_id;
+		} else if (
+			!peopleDsId &&
+			(lower.includes("people") || lower.includes("person"))
+		) {
+			peopleDsId = rel.data_source_id;
 		}
 	}
 
@@ -355,6 +366,9 @@ async function resolveTargets(tripPageId: string): Promise<{
 			petProfilesDsId,
 			tripsDataSourceId,
 		);
+	}
+	if (peopleDsId) {
+		targets.people = await retrieveSchema(peopleDsId, tripsDataSourceId);
 	}
 
 	targetsCache.set(tripsDataSourceId, targets);
@@ -844,6 +858,166 @@ export async function writePetProfiles(
 	return ids;
 }
 
+// --- People ----------------------------------------------------------------
+
+const DIETARY_VALUES: readonly Dietary[] = [
+	"vegetarian",
+	"vegan",
+	"gluten_free",
+	"halal",
+	"kosher",
+	"dairy_free",
+];
+
+/**
+ * The Trips "Travelers" text is parsed by Pod A into travelers whose name
+ * can still carry a parenthetical diet, e.g. "Varun (vegetarian)". Recover
+ * a clean name + dietary list. Mutates in place.
+ */
+/** Traveler plus per-person interests (Pod A's Traveler type has none yet —
+ * adding it there is the durable fix, flagged to Varun; carried here at
+ * runtime so we can populate the People DB's Interests now). */
+type RichTraveler = Traveler & { interests?: string[] };
+
+function refineTravelerDetails(t: Traveler): void {
+	const raw = (t.name ?? "").trim();
+	if (!raw) return;
+	const paren = raw.match(/^(.*?)\s*[([{]\s*(.+?)\s*[)\]}]\s*$/);
+	if (!paren) return;
+
+	t.name = paren[1].trim() || raw;
+	// Diet tokens are normalized (gluten free → gluten_free); interest
+	// tokens keep their human spelling.
+	const parts = paren[2].split(/[,;/&]+/).map((s) => s.trim()).filter(Boolean);
+	const diet: Dietary[] = [];
+	const interests: string[] = [];
+	for (const p of parts) {
+		const norm = p.toLowerCase().replace(/[\s-]+/g, "_");
+		if ((DIETARY_VALUES as readonly string[]).includes(norm)) {
+			diet.push(norm as Dietary);
+		} else {
+			interests.push(p);
+		}
+	}
+	if (diet.length && (!t.dietary || t.dietary.length === 0)) {
+		t.dietary = diet;
+	}
+	const rt = t as RichTraveler;
+	if (interests.length && (!rt.interests || rt.interests.length === 0)) {
+		rt.interests = interests;
+	}
+}
+
+export function normalizeBriefTravelers(brief: TripBrief): TripBrief {
+	for (const t of brief.travelers ?? []) refineTravelerDetails(t);
+	return brief;
+}
+
+function personSummary(t: Traveler): string {
+	const ints = (t as RichTraveler).interests ?? [];
+	const bits = [
+		t.age != null ? `age ${t.age}` : "",
+		t.dietary?.length ? `dietary: ${t.dietary.join(", ")}` : "",
+		t.mobility ? `mobility: ${t.mobility}` : "",
+		ints.length ? `interests: ${ints.join(", ")}` : "",
+	].filter(Boolean);
+	return bits.length ? bits.join(" · ") : "Traveler";
+}
+
+/**
+ * Create one People page for a traveler, linked back to the Trip.
+ * Schema-adaptive; safe no-op handled by writePeople when no relation.
+ */
+export async function createPerson(
+	tripId: string,
+	t: Traveler,
+): Promise<string> {
+	const { targets } = await resolveTargets(tripId);
+	const schema = targets.people;
+	if (!schema) {
+		throw new Error(
+			"Could not resolve the People data source. Add a Trips → People " +
+				"relation (or set NOTION_PEOPLE_DS).",
+		);
+	}
+
+	const props: Json = {
+		[schema.titleProp]: { title: [rt(t.name || "Traveler")] },
+	};
+	if (schema.tripRelationProp) {
+		props[schema.tripRelationProp] = { relation: [{ id: tripId }] };
+	}
+	if (typeof t.age === "number") {
+		setNumber(props, schema, ["age", "year"], t.age);
+	}
+	if (t.dietary?.length) {
+		const msName = pick(schema, "multi_select", ["dietary", "diet"]);
+		if (msName) {
+			props[msName] = {
+				multi_select: t.dietary.map((d) => ({ name: d })),
+			};
+		} else {
+			setText(props, schema, ["dietary", "diet"], t.dietary.join(", "));
+		}
+	}
+	if (t.mobility) {
+		const mob = pick(schema, "select", ["mobility", "fitness"]);
+		if (mob) {
+			setIf(props, schema, mob, {
+				__type: "select",
+				select: { name: t.mobility },
+			});
+		} else {
+			setText(props, schema, ["mobility", "fitness"], t.mobility);
+		}
+	}
+	const interests = (t as RichTraveler).interests ?? [];
+	if (interests.length) {
+		const ms = pick(schema, "multi_select", ["interest", "hobb", "like"]);
+		if (ms) {
+			props[ms] = { multi_select: interests.map((i) => ({ name: i })) };
+		} else {
+			setText(props, schema, ["interest", "hobb", "like"], interests.join(", "));
+		}
+	}
+
+	return createPageWithChildren({
+		dataSourceId: schema.dataSourceId,
+		properties: props,
+		children: [
+			{
+				object: "block",
+				type: "paragraph",
+				paragraph: { rich_text: [rt(personSummary(t))] },
+			},
+		],
+	});
+}
+
+/**
+ * Create People pages for all travelers (parallel, bounded). Safe no-op
+ * (logs) when there are no travelers or no People relation is configured.
+ */
+export async function writePeople(
+	tripId: string,
+	travelers: Traveler[],
+): Promise<string[]> {
+	if (!travelers || travelers.length === 0) return [];
+	const { targets } = await resolveTargets(tripId);
+	if (!targets.people) {
+		console.warn(
+			`writePeople: no People relation on Trips — skipping ${travelers.length} traveler(s) for trip ${tripId}. ` +
+				"Add a Trips → People relation column (or NOTION_PEOPLE_DS) to enable.",
+		);
+		return [];
+	}
+	const ids = await mapLimit(travelers, 4, (t) => createPerson(tripId, t));
+	console.log(
+		`writePeople: created ${ids.length} people page(s) for trip ${tripId}`,
+	);
+	return ids;
+}
+
 // --- Bounded concurrency ---------------------------------------------------
 
 /**
@@ -921,13 +1095,14 @@ async function trashRelatedPages(
  */
 export async function clearGeneratedPagesForTrip(tripId: string): Promise<void> {
 	const { targets } = await resolveTargets(tripId);
-	const [days, packing, petProfiles] = await Promise.all([
+	const [days, packing, petProfiles, people] = await Promise.all([
 		trashRelatedPages(targets.itineraryDays, tripId),
 		trashRelatedPages(targets.packingLists, tripId),
 		trashRelatedPages(targets.petProfiles, tripId),
+		trashRelatedPages(targets.people, tripId),
 	]);
 	console.log(
-		`clearGeneratedPagesForTrip: trashed ${days} itinerary + ${packing} packing + ${petProfiles} pet-profile pages for trip ${tripId}`,
+		`clearGeneratedPagesForTrip: trashed ${days} itinerary + ${packing} packing + ${petProfiles} pet-profile + ${people} people pages for trip ${tripId}`,
 	);
 }
 
