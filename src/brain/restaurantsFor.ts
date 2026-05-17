@@ -3,6 +3,8 @@ import { structuredCallWithUsage, WEB_SEARCH_TOOL } from "./anthropic.js";
 import { startTimer } from "./logger.js";
 import { RESTAURANTS_FOR_SYSTEM, RESTAURANTS_FOR_USER } from "./prompts.js";
 import { RESTAURANTS_FOR_SCHEMA } from "./schemas.js";
+import { normalizeUrl } from "./normalizeUrl.js";
+import { filterDietarySafe } from "./dietaryFilter.js";
 
 const FN = "restaurantsFor";
 
@@ -31,13 +33,19 @@ export async function restaurantsFor(
 			tools: [WEB_SEARCH_TOOL],
 			maxTokens: 4096,
 		});
+		const normalized = result.value.picks.map((p) => ({
+			...p,
+			mapsUrl: normalizeUrl(p.mapsUrl),
+		}));
+		const picks = filterDietarySafe(normalized, dietary);
 		timer.end({
 			model: result.model,
 			tokenUsage: result.tokenUsage,
 			attempts: result.attempts,
-			picksReturned: result.value.picks.length,
+			picksReturned: picks.length,
+			picksFiltered: normalized.length - picks.length,
 		});
-		return result.value.picks;
+		return picks;
 	} catch (err) {
 		timer.error(err);
 		throw err;

@@ -28,7 +28,7 @@ const PACKING_CATEGORY_ENUM = [
 	"pet_supply",
 ];
 
-const STOP_SCHEMA = {
+export const STOP_SCHEMA = {
 	type: "object",
 	properties: {
 		id: { type: "string" },
@@ -57,7 +57,7 @@ const STOP_SCHEMA = {
 	additionalProperties: false,
 } as const;
 
-const WEATHER_ALERT_SCHEMA = {
+export const WEATHER_ALERT_SCHEMA = {
 	type: "object",
 	properties: {
 		source: { type: "string", enum: ["openweather", "nws", "manual"] },
@@ -80,7 +80,7 @@ const WEATHER_ALERT_SCHEMA = {
 	additionalProperties: false,
 } as const;
 
-const ITINERARY_DAY_SCHEMA = {
+export const ITINERARY_DAY_SCHEMA = {
 	type: "object",
 	properties: {
 		dayNumber: { type: "number" },
@@ -173,7 +173,14 @@ const SCENIC_DETOUR_SCHEMA = {
 		reviewSnippet: { type: "string" },
 		source: {
 			type: "string",
-			enum: ["google_places", "reddit", "yelp", "synthesized"],
+			enum: [
+				"google_places",
+				"reddit",
+				"yelp",
+				"tripadvisor",
+				"alltrails",
+				"synthesized",
+			],
 		},
 		mapsUrl: { type: "string" },
 	},
