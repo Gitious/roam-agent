@@ -363,6 +363,7 @@ async function resolveTargets(tripPageId: string): Promise<{
 		page_id: tripPageId,
 	})) as {
 		parent?: { type?: string; data_source_id?: string; database_id?: string };
+		properties?: Record<string, { type?: string }>;
 	};
 
 	const tripsDataSourceId =
@@ -382,10 +383,61 @@ async function resolveTargets(tripPageId: string): Promise<{
 		return { tripsDataSourceId, targets: cached.targets };
 	}
 
-	const tripsDs = await notion.dataSources.retrieve({
-		data_source_id: tripsDataSourceId,
-	});
-	const props = (tripsDs as { properties?: AnyProps }).properties ?? {};
+	// A Notion database can have multiple data sources, and a relation can
+	// be present on the database/pages while a single data source's schema
+	// response omits it (observed: "People" relation on Trip pages + UI but
+	// absent from dataSources.retrieve of the page's data source, while
+	// Pet Profiles is present). So union the property schema across EVERY
+	// data source of the Trips database, preferring relation-typed configs.
+	const dsIds: string[] = [tripsDataSourceId];
+	if (tripsDatabaseId) {
+		try {
+			const db = (await notion.databases.retrieve({
+				database_id: tripsDatabaseId,
+			})) as { data_sources?: Array<{ id?: string }> };
+			for (const d of db.data_sources ?? []) {
+				if (d?.id && !dsIds.includes(d.id)) dsIds.push(d.id);
+			}
+		} catch (err) {
+			console.warn(
+				`resolveTargets: databases.retrieve failed: ${
+					err instanceof Error ? err.message : String(err)
+				}`,
+			);
+		}
+	}
+	const props: AnyProps = {};
+	const scannedDs: string[] = [];
+	for (const dsId of dsIds) {
+		try {
+			const ds = (await notion.dataSources.retrieve({
+				data_source_id: dsId,
+			})) as { properties?: AnyProps };
+			scannedDs.push(dsId);
+			for (const [n, c] of Object.entries(ds.properties ?? {})) {
+				if (!props[n] || (c.type === "relation" && props[n].type !== "relation")) {
+					props[n] = c;
+				}
+			}
+		} catch (err) {
+			console.warn(
+				`resolveTargets: dataSources.retrieve(${dsId}) failed: ${
+					err instanceof Error ? err.message : String(err)
+				}`,
+			);
+		}
+	}
+	// Last-resort: relation property NAMES from the trip page object itself
+	// (page properties include relations even when a data source schema
+	// omits them). We can't learn the target ds from a page value, so these
+	// only help diagnostics + env-override resolution.
+	const pageRelNames: string[] = [];
+	for (const [n, c] of Object.entries(page.properties ?? {})) {
+		if (c?.type === "relation") {
+			pageRelNames.push(n);
+			if (!props[n]) props[n] = { type: "relation" } as AnyProps[string];
+		}
+	}
 
 	// Classify Trips relation properties into buckets by name. Store the
 	// relation cfg; resolve its data source id afterwards (so a relation
@@ -422,7 +474,9 @@ async function resolveTargets(tripPageId: string): Promise<{
 		}
 	}
 	console.log(
-		`resolveTargets: trips ds=${tripsDataSourceId} db=${tripsDatabaseId}; relation props seen: ${
+		`resolveTargets: trips ds=${tripsDataSourceId} db=${tripsDatabaseId}; scanned ds=[${scannedDs.join(
+			",",
+		)}]; page rel props=[${pageRelNames.join(",")}]; relation props seen: ${
 			seen.join(", ") || "(none)"
 		}; matched: itinerary=${!!bucketRel.itinerary} packing=${!!bucketRel.packing} pet=${!!bucketRel.pet} people=${!!bucketRel.people}`,
 	);
