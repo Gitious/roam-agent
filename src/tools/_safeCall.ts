@@ -7,12 +7,15 @@ export interface ToolErrorEnvelope {
 		name: string;
 		message: string;
 		functionName: string;
+		[key: string]: string;
 	};
+	[key: string]: JSONValue;
 }
 
 export interface ToolSuccessEnvelope {
 	ok: true;
 	data: JSONValue;
+	[key: string]: JSONValue;
 }
 
 export type ToolEnvelope = ToolErrorEnvelope | ToolSuccessEnvelope;

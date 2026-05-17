@@ -47,7 +47,7 @@ export interface StructuredCallResult<T> {
 }
 
 export interface StructuredCallOptions {
-	functionName: string;
+	functionName?: string;
 	model?: string;
 	system: string;
 	user: string;
@@ -107,11 +107,25 @@ function extractTokenUsage(message: Message): TokenUsage {
 const STRICTER_SUFFIX =
 	"\n\nIMPORTANT: Your previous response was not valid JSON. Return ONLY a single JSON object that matches the provided schema. No prose, no markdown code fences, no commentary.";
 
+function resolveModel(requested: string): string {
+	const override = process.env.ROAM_MODEL_OVERRIDE;
+	if (override && override.length > 0) return override;
+	return requested;
+}
+
 export async function structuredCall<T>(
 	opts: StructuredCallOptions,
+): Promise<T> {
+	const r = await structuredCallWithUsage<T>(opts);
+	return r.value;
+}
+
+export async function structuredCallWithUsage<T>(
+	opts: StructuredCallOptions,
 ): Promise<StructuredCallResult<T>> {
+	const fnName = opts.functionName ?? "anonymous";
 	const client = getAnthropicClient();
-	const primary = opts.model ?? SONNET_MODEL;
+	const primary = resolveModel(opts.model ?? SONNET_MODEL);
 	const fallback =
 		primary === SONNET_MODEL ? SONNET_FALLBACK_MODEL : undefined;
 
@@ -141,7 +155,7 @@ export async function structuredCall<T>(
 			});
 		} catch (err) {
 			if (!fallback) throw err;
-			logWarn(opts.functionName, "primary model failed, falling back", {
+			logWarn(fnName, "primary model failed, falling back", {
 				model: primary,
 				fallbackModel: fallback,
 				error: { name: (err as Error).name, message: (err as Error).message },
@@ -160,7 +174,7 @@ export async function structuredCall<T>(
 				`Model returned no text content (stop_reason=${response.stop_reason}).`,
 			);
 			if (attempt === 1) {
-				logRetry(opts.functionName, attempt, "empty text content");
+				logRetry(fnName, attempt, "empty text content");
 				continue;
 			}
 			throw lastError;
@@ -178,7 +192,7 @@ export async function structuredCall<T>(
 			lastError = parseErr;
 			if (attempt === 1) {
 				logRetry(
-					opts.functionName,
+					fnName,
 					attempt,
 					`malformed JSON: ${(parseErr as Error).message.slice(0, 200)}`,
 				);

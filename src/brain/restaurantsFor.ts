@@ -1,5 +1,5 @@
 import type { RestaurantPick, Dietary } from "../shared/types.js";
-import { structuredCall, WEB_SEARCH_TOOL } from "./anthropic.js";
+import { structuredCallWithUsage, WEB_SEARCH_TOOL } from "./anthropic.js";
 import { startTimer } from "./logger.js";
 import { RESTAURANTS_FOR_SYSTEM, RESTAURANTS_FOR_USER } from "./prompts.js";
 import { RESTAURANTS_FOR_SCHEMA } from "./schemas.js";
@@ -20,7 +20,7 @@ export async function restaurantsFor(
 		dietaryCount: dietary.length,
 	});
 	try {
-		const result = await structuredCall<{ picks: RestaurantPick[] }>({
+		const result = await structuredCallWithUsage<{ picks: RestaurantPick[] }>({
 			functionName: FN,
 			system: RESTAURANTS_FOR_SYSTEM,
 			user: RESTAURANTS_FOR_USER({
