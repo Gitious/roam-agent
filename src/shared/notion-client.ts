@@ -16,7 +16,7 @@
  *
  * Target databases (Itinerary Days / Packing Lists) are discovered at
  * runtime from the Trips data source's relation properties and cached per
- * process. Env overrides: NOTION_ITINERARY_DAYS_DS, NOTION_PACKING_LISTS_DS.
+ * process. Env overrides: ROAM_ITINERARY_DAYS_DS, ROAM_PACKING_LISTS_DS (NOTION_ prefix is reserved by the platform).
  */
 
 import { Client } from "@notionhq/client";
@@ -482,46 +482,47 @@ async function resolveTargets(tripPageId: string): Promise<{
 	);
 
 	const itineraryDsId =
-		process.env.NOTION_ITINERARY_DAYS_DS ??
+		process.env.ROAM_ITINERARY_DAYS_DS ??
 		(await relTargetDsId(bucketRel.itinerary));
 	const packingDsId =
-		process.env.NOTION_PACKING_LISTS_DS ??
+		process.env.ROAM_PACKING_LISTS_DS ??
 		(await relTargetDsId(bucketRel.packing));
 	const petProfilesDsId =
-		process.env.NOTION_PET_PROFILES_DS ??
+		process.env.ROAM_PET_PROFILES_DS ??
 		(await relTargetDsId(bucketRel.pet));
 	const peopleDsId =
-		process.env.NOTION_PEOPLE_DS ?? (await relTargetDsId(bucketRel.people));
+		process.env.ROAM_PEOPLE_DS ?? (await relTargetDsId(bucketRel.people));
 
+	// Resilient: a missing/unshared target DB must only disable THAT target,
+	// never crash the whole Plan Trip (itinerary/packing). Each schema
+	// retrieve is isolated.
 	const targets: ResolvedTargets = {};
-	if (itineraryDsId) {
-		targets.itineraryDays = await retrieveSchema(
-			itineraryDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
-	if (packingDsId) {
-		targets.packingLists = await retrieveSchema(
-			packingDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
-	if (petProfilesDsId) {
-		targets.petProfiles = await retrieveSchema(
-			petProfilesDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
-	if (peopleDsId) {
-		targets.people = await retrieveSchema(
-			peopleDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
+	const safeSchema = async (
+		dsId: string | undefined,
+		label: string,
+	): Promise<TargetSchema | undefined> => {
+		if (!dsId) return undefined;
+		try {
+			return await retrieveSchema(dsId, tripsDataSourceId, tripsDatabaseId);
+		} catch (err) {
+			console.warn(
+				`resolveTargets: ${label} schema retrieve failed for ds=${dsId} (target disabled; is it shared with the connection?): ${
+					err instanceof Error ? err.message : String(err)
+				}`,
+			);
+			return undefined;
+		}
+	};
+	const [iSchema, pSchema, petSchema, peoSchema] = await Promise.all([
+		safeSchema(itineraryDsId, "itineraryDays"),
+		safeSchema(packingDsId, "packingLists"),
+		safeSchema(petProfilesDsId, "petProfiles"),
+		safeSchema(peopleDsId, "people"),
+	]);
+	if (iSchema) targets.itineraryDays = iSchema;
+	if (pSchema) targets.packingLists = pSchema;
+	if (petSchema) targets.petProfiles = petSchema;
+	if (peoSchema) targets.people = peoSchema;
 
 	targetsCache.set(tripsDataSourceId, { targets, at: Date.now() });
 	return { tripsDataSourceId, targets };
@@ -889,7 +890,7 @@ export async function createItineraryDay(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the Itinerary Days data source from the Trips relations. " +
-				"Set NOTION_ITINERARY_DAYS_DS to override.",
+				"Set ROAM_ITINERARY_DAYS_DS to override.",
 		);
 	}
 
@@ -969,7 +970,7 @@ export async function createPackingList(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the Packing Lists data source from the Trips relations. " +
-				"Set NOTION_PACKING_LISTS_DS to override.",
+				"Set ROAM_PACKING_LISTS_DS to override.",
 		);
 	}
 
@@ -1021,7 +1022,7 @@ export async function createPetProfile(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the Pet Profiles data source. Add a Trips → Pet " +
-				"Profiles relation (or set NOTION_PET_PROFILES_DS).",
+				"Profiles relation (or set ROAM_PET_PROFILES_DS).",
 		);
 	}
 
@@ -1081,7 +1082,7 @@ export async function writePetProfiles(
 	if (!targets.petProfiles) {
 		console.warn(
 			`writePetProfiles: no Pet Profiles relation on Trips — skipping ${pets.length} pet(s) for trip ${tripId}. ` +
-				"Add a Trips → Pet Profiles relation column (or NOTION_PET_PROFILES_DS) to enable.",
+				"Add a Trips → Pet Profiles relation column (or ROAM_PET_PROFILES_DS) to enable.",
 		);
 		return [];
 	}
@@ -1171,7 +1172,7 @@ export async function createPerson(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the People data source. Add a Trips → People " +
-				"relation (or set NOTION_PEOPLE_DS).",
+				"relation (or set ROAM_PEOPLE_DS).",
 		);
 	}
 
@@ -1241,7 +1242,7 @@ export async function writePeople(
 	if (!targets.people) {
 		console.warn(
 			`writePeople: no People relation on Trips — skipping ${travelers.length} traveler(s) for trip ${tripId}. ` +
-				"Add a Trips → People relation column (or NOTION_PEOPLE_DS) to enable.",
+				"Add a Trips → People relation column (or ROAM_PEOPLE_DS) to enable.",
 		);
 		return [];
 	}
@@ -1360,6 +1361,49 @@ async function listAllChildren(blockId: string): Promise<Array<Json & { id: stri
 		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
 	} while (cursor);
 	return all;
+}
+
+/**
+ * Write (or rewrite) the concierge "hero summary" callout at the top of a
+ * Trip database row's page body.
+ *
+ * Notion's block-append API has no insert-before / prepend primitive, so a
+ * true "prepend" is emulated by first deleting any prior 🌅 hero callout and
+ * then appending a fresh one. A Trip database row's page body is otherwise
+ * empty (all trip data lives in related rows), so the single appended callout
+ * renders at the very top. Deleting prior 🌅 callouts first also keeps this
+ * idempotent across repeated Plan Trip clicks — re-clicks replace, never stack.
+ */
+export async function writeTripHeroSummary(
+	tripId: string,
+	summary: string,
+): Promise<void> {
+	const notion = getNotionClient();
+	const children = await listAllChildren(tripId);
+	for (const b of children) {
+		if (b.type !== "callout") continue;
+		const callout = (b as { callout?: { icon?: unknown } }).callout;
+		const icon = callout?.icon as
+			| { type?: string; emoji?: string }
+			| undefined;
+		if (icon?.type === "emoji" && icon.emoji === "🌅") {
+			await notion.blocks.delete({ block_id: b.id });
+		}
+	}
+	await notion.blocks.children.append({
+		block_id: tripId,
+		children: [
+			{
+				object: "block",
+				type: "callout",
+				callout: {
+					icon: { type: "emoji", emoji: "🌅" },
+					color: "blue_background",
+					rich_text: [rt(summary)],
+				},
+			},
+		] as never,
+	});
 }
 
 /**

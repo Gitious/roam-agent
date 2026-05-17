@@ -8,12 +8,22 @@ import type {
 const createItineraryDay = vi.fn(async () => "day-page-id");
 const createPackingList = vi.fn(async () => "packing-page-id");
 const clearGeneratedPagesForTrip = vi.fn(async () => undefined);
+const BRIEF = { id: "trip-1", title: "Trip" } as unknown;
+const getTripById = vi.fn(async () => BRIEF);
+const writeTripHeroSummary = vi.fn(async () => undefined);
+const tripSummary = vi.fn(async () => "Para one.\n\nPara two.");
+
+vi.mock("../../src/brain/tripSummary.js", () => ({
+	tripSummary: (...args: unknown[]) => tripSummary(...args),
+}));
 
 vi.mock("../../src/shared/notion-client.js", () => ({
 	createItineraryDay: (...args: unknown[]) => createItineraryDay(...args),
 	createPackingList: (...args: unknown[]) => createPackingList(...args),
 	clearGeneratedPagesForTrip: (...args: unknown[]) =>
 		clearGeneratedPagesForTrip(...args),
+	getTripById: (...args: unknown[]) => getTripById(...args),
+	writeTripHeroSummary: (...args: unknown[]) => writeTripHeroSummary(...args),
 	// Real (pure) implementation so order/args assertions stay meaningful.
 	mapLimit: async <T, R>(
 		items: T[],
@@ -79,6 +89,9 @@ describe("writeItinerary", () => {
 		createItineraryDay.mockClear();
 		createPackingList.mockClear();
 		clearGeneratedPagesForTrip.mockClear();
+		getTripById.mockClear().mockResolvedValue(BRIEF);
+		writeTripHeroSummary.mockClear().mockResolvedValue(undefined);
+		tripSummary.mockClear().mockResolvedValue("Para one.\n\nPara two.");
 	});
 
 	it("clears prior generated pages before writing new ones (idempotent)", async () => {
@@ -145,5 +158,64 @@ describe("writeItinerary", () => {
 				restaurants: [],
 			}),
 		).rejects.toThrow(/failed creating day 1 .* Notion 403/);
+	});
+
+	it("writes the concierge hero summary after the day & packing writes", async () => {
+		await writeItinerary("trip-1", {
+			days: [day(1)],
+			packingLists: [packing],
+			restaurants: [[]],
+		});
+
+		expect(getTripById).toHaveBeenCalledWith("trip-1");
+		expect(tripSummary).toHaveBeenCalledWith(BRIEF);
+		expect(writeTripHeroSummary).toHaveBeenCalledTimes(1);
+		expect(writeTripHeroSummary).toHaveBeenCalledWith(
+			"trip-1",
+			"Para one.\n\nPara two.",
+		);
+		// Hero summary is the last thing written, after the itinerary.
+		expect(writeTripHeroSummary).toHaveBeenCalledAfter(createItineraryDay);
+		expect(writeTripHeroSummary).toHaveBeenCalledAfter(createPackingList);
+	});
+
+	it("does NOT block or fail the itinerary write if the summary throws", async () => {
+		tripSummary.mockRejectedValueOnce(new Error("Anthropic 529"));
+		const result = await writeItinerary("trip-1", {
+			days: [day(1), day(2)],
+			packingLists: [packing],
+			restaurants: [[], []],
+		});
+		// Itinerary result is fully intact despite the summary failing.
+		expect(result).toEqual({
+			dayPageIds: ["day-page-id", "day-page-id"],
+			packingPageIds: ["packing-page-id"],
+		});
+		expect(writeTripHeroSummary).not.toHaveBeenCalled();
+	});
+
+	it("swallows a getTripById failure (best-effort hero summary)", async () => {
+		getTripById.mockRejectedValueOnce(new Error("Notion 404"));
+		const result = await writeItinerary("trip-1", {
+			days: [day(1)],
+			packingLists: [],
+			restaurants: [],
+		});
+		expect(result.dayPageIds).toEqual(["day-page-id"]);
+		expect(tripSummary).not.toHaveBeenCalled();
+		expect(writeTripHeroSummary).not.toHaveBeenCalled();
+	});
+
+	it("swallows a writeTripHeroSummary failure without throwing", async () => {
+		writeTripHeroSummary.mockRejectedValueOnce(new Error("Notion 500"));
+		const result = await writeItinerary("trip-1", {
+			days: [day(1)],
+			packingLists: [],
+			restaurants: [],
+		});
+		expect(result).toEqual({
+			dayPageIds: ["day-page-id"],
+			packingPageIds: [],
+		});
 	});
 });
