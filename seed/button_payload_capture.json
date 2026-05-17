@@ -1,0 +1,41 @@
+{
+    "source": {
+      "type": "automation",
+      "automation_id": "363e35af-3d09-80d9-8833-004dd76313a4",
+      "action_id": "363e35af-3d09-8036-8ac4-005aed806b64",
+      "event_id": "8c07e036-926c-4bb7-851f-72ff919706fa",
+      "user_id": "efe13a92-f835-4a71-8821-70bad19c6f7d",
+      "attempt": 1
+    },
+    "data": {
+      "object": "page",
+      "id": "0f685b84-d861-4bcd-b320-b461c9533e12",
+      "created_time": "2026-05-17T01:55:00.000Z",
+      "last_edited_time": "2026-05-17T02:53:00.000Z",
+      "created_by": {
+        "object": "user",
+        "id": "efe13a92-f835-4a71-8821-70bad19c6f7d"
+      },
+      "last_edited_by": {
+        "object": "user",
+        "id": "efe13a92-f835-4a71-8821-70bad19c6f7d"
+      },
+      "cover": null,
+      "icon": {
+        "type": "emoji",
+        "emoji": "😃"
+      },
+      "parent": {
+        "type": "data_source_id",
+        "data_source_id": "6f6defae-325d-4406-b932-58990e948161",
+        "database_id": "21e018b6-d0a7-4e70-8e03-603ff24029c2"
+      },
+      "in_trash": false,
+      "is_archived": false,
+      "is_locked": false,
+      "properties": {},
+      "url": "https://www.notion.so/SF-to-Page-to-Bryce-Canyon-Road-Trip-0f685b84d8614bcdb320b461c9533e12",
+      "public_url": null,
+      "request_id": "8852b50a-1529-4319-b76c-13a3e391476d"
+    }
+  }
