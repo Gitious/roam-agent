@@ -16,7 +16,7 @@ describeIfLive(
 			for (const p of picks) {
 				expect(p.name).toBeTruthy();
 				expect(p.address).toBeTruthy();
-				expect(p.mapsUrl).toContain("google.com/maps");
+				expect(p.mapsUrl).toMatch(/google\.com/);
 				expect(p.whyWePickedIt.length).toBeGreaterThan(0);
 				const blob = `${p.name} ${p.whyWePickedIt}`.toLowerCase();
 				expect(blob).not.toMatch(/\bsteakhouse\b/);

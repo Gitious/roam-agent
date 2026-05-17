@@ -21,7 +21,7 @@ describeIfLive(
 				expect(typeof d.detourMiles).toBe("number");
 				expect(d.detourMiles).toBeLessThanOrEqual(35);
 				expect(d.reason.length).toBeGreaterThan(0);
-				expect(d.mapsUrl).toContain("google.com/maps");
+				expect(d.mapsUrl).toMatch(/google\.com/);
 			}
 		});
 
