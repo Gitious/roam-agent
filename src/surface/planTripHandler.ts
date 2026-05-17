@@ -13,6 +13,25 @@ import { getTripById } from "../shared/notion-client.js";
 import { writeItinerary } from "./notionWrites.js";
 import { planTrip } from "../brain/planTrip.js";
 import type { TripBrief } from "../shared/types.js";
+import type { PlanTripResult } from "./notionWrites.js";
+
+/**
+ * Pod A's planTrip emits packing lists regardless of pet/traveler count
+ * (root cause flagged to Pod A). Defensively drop pet-category packing
+ * lists when the trip has no pets, so a no-pet trip shows no pet content.
+ * Returns the count dropped (0 = unchanged).
+ */
+export function dropPetPackingIfNoPets(
+	result: PlanTripResult,
+	petCount: number,
+): number {
+	if (petCount > 0) return 0;
+	const before = result.packingLists?.length ?? 0;
+	result.packingLists = (result.packingLists ?? []).filter(
+		(pl) => pl.category !== "pet",
+	);
+	return before - result.packingLists.length;
+}
 
 /** Anthropic capacity / transient server errors worth one automatic retry. */
 function isTransient(err: unknown): boolean {
@@ -64,6 +83,16 @@ export async function handlePlanTripButton(events: WebhookEvent[]): Promise<void
 
 			const result = await planTripWithRetry(brief, tripId);
 			const tPlan = Date.now();
+
+			const droppedPet = dropPetPackingIfNoPets(
+				result,
+				brief.pets?.length ?? 0,
+			);
+			if (droppedPet > 0) {
+				console.log(
+					`onPlanTripButton: trip ${tripId} has no pets — dropped ${droppedPet} pet packing list(s)`,
+				);
+			}
 
 			const written = await writeItinerary(tripId, result);
 			const tWrite = Date.now();
