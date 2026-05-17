@@ -113,36 +113,76 @@ const AGE_FRAGMENT =
  * fragments and folds weight/age back into the real pet. Conservative:
  * if no real-named pet survives, the original list is kept unchanged.
  */
+const CAT_HINT = /\b(cat|kitten|feline|siamese|persian|tabby|snowshoe|maine\s*coon|sphynx|bengal|ragdoll)\b/i;
+const DOG_HINT = /\b(dog|puppy|pup|canine|retriever|terrier|poodle|shepherd|spaniel|bulldog|husky|labrador|chihuahua|dachshund|beagle|corgi|collie|pug|boxer)\b/i;
+const SPECIES_NOUN = /\b(cats?|kittens?|felines?|dogs?|puppies|puppys?|pups?|canines?)\b/gi;
+
+/**
+ * Pod A's parseTripPage hard-defaults every text pet to
+ * `species:"dog", weightLb:40` and never reads species/breed. Recover the
+ * real values from the name string the user typed, e.g.
+ * "Yuzu - Snowshoe Cat" → name "Yuzu", species "cat", breed "Snowshoe".
+ * Mutates the pet in place; only overrides placeholder/empty fields.
+ */
+function refinePetDetails(p: PetProfile): void {
+	const raw = (p.name ?? "").trim();
+	if (!raw) return;
+
+	const m = raw.match(/^(.*?)\s*[-–—:]\s*(.+)$/);
+	const namePart = (m ? m[1] : raw).trim();
+	const descriptor = (m ? m[2] : "").trim();
+	const hintText = `${descriptor} ${raw}`;
+
+	if (CAT_HINT.test(hintText)) p.species = "cat";
+	else if (DOG_HINT.test(hintText)) p.species = "dog";
+
+	if (descriptor && !p.breed) {
+		const breed = descriptor
+			.replace(SPECIES_NOUN, "")
+			.replace(/\s{2,}/g, " ")
+			.trim();
+		if (breed) p.breed = breed;
+	}
+	if (namePart && m) p.name = namePart;
+}
+
 export function normalizeBriefPets(brief: TripBrief): TripBrief {
-	const pets = brief.pets ?? [];
-	if (pets.length < 2) return brief;
+	let pets = brief.pets ?? [];
 
-	const real: PetProfile[] = [];
-	const fragments: string[] = [];
-	for (const p of pets) {
-		const n = (p.name ?? "").trim();
-		if (WEIGHT_FRAGMENT.test(n) || AGE_FRAGMENT.test(n) || /^\d+$/.test(n)) {
-			fragments.push(n);
-		} else {
-			real.push(p);
+	// Phase 1: collapse comma-fragmented pets ("Yuzu - Snowshoe Cat", "10lbs",
+	// "1yo" → one pet). User-typed weight/age override the parser placeholder.
+	if (pets.length >= 2) {
+		const real: PetProfile[] = [];
+		const fragments: string[] = [];
+		for (const p of pets) {
+			const n = (p.name ?? "").trim();
+			if (WEIGHT_FRAGMENT.test(n) || AGE_FRAGMENT.test(n) || /^\d+$/.test(n)) {
+				fragments.push(n);
+			} else {
+				real.push(p);
+			}
+		}
+		if (real.length > 0 && fragments.length > 0) {
+			const first = real[0];
+			for (const f of fragments) {
+				if (WEIGHT_FRAGMENT.test(f)) {
+					const w = parseFloat(f);
+					if (Number.isFinite(w)) first.weightLb = w;
+				} else if (AGE_FRAGMENT.test(f)) {
+					const a = parseFloat(f);
+					if (Number.isFinite(a)) first.ageYears = a;
+				}
+			}
+			console.log(
+				`normalizeBriefPets: collapsed ${pets.length} parsed pet(s) → ${real.length} (dropped fragments: ${fragments.join(", ")})`,
+			);
+			brief.pets = real;
+			pets = real;
 		}
 	}
-	if (real.length === 0 || fragments.length === 0) return brief; // nothing to repair
 
-	const first = real[0];
-	for (const f of fragments) {
-		if (WEIGHT_FRAGMENT.test(f)) {
-			const w = parseFloat(f);
-			if (Number.isFinite(w) && !first.weightLb) first.weightLb = w;
-		} else if (AGE_FRAGMENT.test(f)) {
-			const a = parseFloat(f);
-			if (Number.isFinite(a) && first.ageYears == null) first.ageYears = a;
-		}
-	}
-	console.log(
-		`normalizeBriefPets: collapsed ${pets.length} parsed pet(s) → ${real.length} (dropped fragments: ${fragments.join(", ")})`,
-	);
-	brief.pets = real;
+	// Phase 2: recover species/breed/clean-name for every surviving pet.
+	for (const p of pets) refinePetDetails(p);
 	return brief;
 }
 
