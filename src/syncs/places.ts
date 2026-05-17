@@ -16,9 +16,13 @@ import {
 } from "../shared/notion-client.js";
 import { structuredCall, WEB_SEARCH_TOOL, HAIKU_MODEL } from "../brain/anthropic.js";
 
-const TRIPS_DS =
-	process.env.TRIPS_DATA_SOURCE_ID ??
-	"6f6defae-325d-4406-b932-58990e948161";
+function requiredEnv(name: string): string {
+	const value = process.env[name];
+	if (!value) {
+		throw new Error(`${name} is required for ${name === "TRIPS_DATA_SOURCE_ID" ? "syncs" : "this operation"}.`);
+	}
+	return value;
+}
 
 interface PoiResult {
 	name: string;
@@ -53,8 +57,13 @@ const POI_SCHEMA = {
 	},
 } as const;
 
-async function findPois(destination: string, interests: string[]): Promise<PoiResult[]> {
+async function findPois(
+	destination: string,
+	interests: string[],
+	waitForModel: () => Promise<void>,
+): Promise<PoiResult[]> {
 	try {
+		await waitForModel();
 		const result = await structuredCall<{ pois: PoiResult[] }>({
 			system:
 				"You are a travel scout. Use web_search to find 5 real, currently-open " +
@@ -76,11 +85,16 @@ async function findPois(destination: string, interests: string[]): Promise<PoiRe
 			`placesSync: web_search failed for "${destination}":`,
 			err instanceof Error ? err.message : String(err),
 		);
-		return [];
+		throw err;
 	}
 }
 
 export function registerPlacesSync(worker: Worker): void {
+	const modelPacer = worker.pacer("placesModelSearch", {
+		allowedRequests: 20,
+		intervalMs: 60_000,
+	});
+
 	const placesDb = worker.database("placesSyncDb", {
 		type: "managed",
 		initialTitle: "Places Sync",
@@ -112,26 +126,35 @@ export function registerPlacesSync(worker: Worker): void {
 		database: placesDb,
 		mode: "replace",
 		schedule: "6h",
-		execute: async () => {
+		execute: async (state: { cursor?: string } | undefined) => {
 			const changes: SyncChangeUpsert<
 				"Place Key",
 				(typeof placesDb)["config"]["schema"]["properties"]
 			>[] = [];
 
 			let results: unknown[];
+			let hasMore = false;
+			let nextCursor: string | null = null;
 			try {
 				const notion = getNotionClient();
 				const res = (await notion.dataSources.query({
-					data_source_id: TRIPS_DS,
-					page_size: 100,
-				})) as { results: unknown[] };
+					data_source_id: requiredEnv("TRIPS_DATA_SOURCE_ID"),
+					start_cursor: state?.cursor,
+					page_size: 20,
+				})) as {
+					results: unknown[];
+					has_more: boolean;
+					next_cursor: string | null;
+				};
 				results = res.results;
+				hasMore = res.has_more;
+				nextCursor = res.next_cursor;
 			} catch (err) {
 				console.error(
 					"placesSync: could not read Trips DB:",
 					err instanceof Error ? err.message : String(err),
 				);
-				return { changes: [], hasMore: false };
+				throw err;
 			}
 
 			for (const page of results) {
@@ -143,7 +166,11 @@ export function registerPlacesSync(worker: Worker): void {
 				}
 				for (const dest of brief.destinations) {
 					if (!dest.name) continue;
-					const pois = await findPois(dest.name, brief.interests);
+					const pois = await findPois(
+						dest.name,
+						brief.interests,
+						() => modelPacer.wait(),
+					);
 					for (const poi of pois) {
 						const cat = [
 							"scenic",
@@ -174,7 +201,11 @@ export function registerPlacesSync(worker: Worker): void {
 				}
 			}
 
-			return { changes, hasMore: false };
+			return {
+				changes,
+				hasMore,
+				nextState: hasMore ? { cursor: nextCursor ?? undefined } : undefined,
+			};
 		},
 	});
 }

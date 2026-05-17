@@ -3,6 +3,7 @@ const FALLBACK_NOTE = `\n\nIf the web_search tool returns no useful results or i
 export const PLAN_TRIP_SYSTEM = `You are the trip-planning brain for Roam Agent. Given a TripBrief, produce a day-by-day road-trip itinerary.
 
 Hard requirements:
+- Produce EXACTLY (endDate − startDate + 1) days, counting both endpoints inclusively. For startDate=2026-05-17 and endDate=2026-05-19 that is 3 days (May 17, May 18, May 19). Never produce a Day 0 or an extra final day.
 - Stops within each day must be ordered by drive time, opening hours, and traveler interests.
 - Every stop must include a 1-sentence reason explaining why it is on the itinerary.
 - If pets are in the brief, every day must include at least one pet-friendly outdoor break for every ~3 hours of driving. Aim for at least one pet-friendly stop per day even on short days.
@@ -37,7 +38,7 @@ Hard requirements:
 - Use the web_search tool to ground recommendations in real, current information.
 - If dogFriendly is true, every detour must be safe for a leashed dog.
 - Each detour has a clear "detourMiles" estimate (how many extra miles off the main route) and "estDurationMinutes" (recommended time on site).
-- Return JSON matching the schema: an array of 3 ScenicDetour objects. No prose outside the JSON.${FALLBACK_NOTE}`;
+- Return JSON matching the schema exactly: { "detours": [three ScenicDetour objects] }. No prose outside the JSON.${FALLBACK_NOTE}`;
 
 export const RESTAURANTS_FOR_SYSTEM = `You are the restaurant-pick brain for Roam Agent. Given a location and dietary restrictions, return exactly 3 restaurant picks.
 
@@ -48,7 +49,7 @@ Hard requirements:
 - For each pick, populate "dietaryFlags" with the matching dietary needs the restaurant accommodates (e.g., ["vegetarian", "gluten_free"]).
 - "whyWePickedIt" must reference at least one specific detail from a review you read.
 - If you found a quote-worthy line from a Reddit thread, populate "redditQuote".
-- Return JSON matching the schema: an array of 3 RestaurantPick objects. No prose outside the JSON.${FALLBACK_NOTE}`;
+- Return JSON matching the schema exactly: { "picks": [three RestaurantPick objects] }. No prose outside the JSON.${FALLBACK_NOTE}`;
 
 export const PLAN_TRIP_USER = (args: {
 	tripBrief: string;

@@ -23,9 +23,11 @@ import { rerouteForCondition } from "../brain/rerouteForCondition.js";
 import { FALLBACK_PLACES } from "../surface/fallbackPlaces.js";
 import { geocode, pointKey, type LatLng } from "./geocode.js";
 
-const TRIPS_DS =
-	process.env.TRIPS_DATA_SOURCE_ID ??
-	"6f6defae-325d-4406-b932-58990e948161"; // Trips data source (from real button capture)
+function requiredEnv(name: string): string {
+	const value = process.env[name];
+	if (!value) throw new Error(`${name} is required for syncs.`);
+	return value;
+}
 
 interface ForecastReading {
 	tripId: string;
@@ -153,7 +155,7 @@ async function collectTripPoints(): Promise<TripPoint[]> {
 	let cursor: string | undefined;
 	do {
 		const res = (await notion.dataSources.query({
-			data_source_id: TRIPS_DS,
+			data_source_id: requiredEnv("TRIPS_DATA_SOURCE_ID"),
 			start_cursor: cursor,
 			page_size: 100,
 		})) as { results: unknown[]; has_more: boolean; next_cursor: string | null };
@@ -261,16 +263,10 @@ export function registerWeatherSync(worker: Worker): void {
 				(typeof weatherDb)["config"]["schema"]["properties"]
 			>[] = [];
 
-			let points: TripPoint[];
-			try {
-				points = await collectTripPoints();
-			} catch (err) {
-				console.error(
-					"weatherSync: could not read Trips DB:",
-					err instanceof Error ? err.message : String(err),
-				);
-				return { changes: [], hasMore: false };
-			}
+			// Replace-mode sync: if we cannot read the upstream Trips DB we MUST
+			// throw rather than return an empty changes array — an empty replace
+			// cycle would wipe every existing row in the managed Weather Sync DB.
+			const points: TripPoint[] = await collectTripPoints();
 
 			// Dedupe identical coordinates across trips for polling efficiency,
 			// but still emit a row per (trip, point, source).

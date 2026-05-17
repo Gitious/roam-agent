@@ -6,9 +6,9 @@ import { safeCall } from "./_safeCall.js";
 interface ScenicDetoursInput {
 	from: string;
 	to: string;
-	interests?: string[];
-	maxDetourMiles?: number;
-	dogFriendly?: boolean;
+	interests?: string[] | null;
+	maxDetourMiles?: number | null;
+	dogFriendly?: boolean | null;
 }
 
 export const scenicDetoursTool = {
@@ -22,24 +22,27 @@ export const scenicDetoursTool = {
 		to: j.string().describe("Ending place name."),
 		interests: j
 			.array(j.string())
-			.describe("Traveler interests (hiking, photography, food, etc.)."),
+			.describe("Traveler interests (hiking, photography, food, etc.), or null.")
+			.nullable(),
 		maxDetourMiles: j
 			.number()
 			.describe(
-				"Maximum extra miles off the main route per detour. Defaults to 25.",
-			),
+				"Maximum extra miles off the main route per detour, or null to default to 25.",
+			)
+			.nullable(),
 		dogFriendly: j
 			.boolean()
-			.describe("If true, every detour must be safe for a leashed dog."),
+			.describe("If true, every detour must be safe for a leashed dog; pass null if unknown.")
+			.nullable(),
 	}),
 	execute: async (input: ScenicDetoursInput, _ctx: CapabilityContext) =>
 		safeCall("scenicDetoursTool", async () => {
 			const detours = await scenicDetours({
 				from: input.from,
 				to: input.to,
-				interests: input.interests,
-				maxDetourMiles: input.maxDetourMiles,
-				dogFriendly: input.dogFriendly,
+				interests: input.interests ?? undefined,
+				maxDetourMiles: input.maxDetourMiles ?? undefined,
+				dogFriendly: input.dogFriendly ?? undefined,
 			});
 			return { detours };
 		}),
