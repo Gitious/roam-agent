@@ -91,20 +91,40 @@ describe("enrichBriefDestinations", () => {
 });
 
 describe("normalizeBriefPets", () => {
-	it("collapses comma-fragmented pets and folds weight/age into the real pet", () => {
+	it("collapses fragments and recovers name/breed/species (Buddy the dog)", () => {
 		const b = normalizeBriefPets(
 			brief({
 				pets: [
-					{ name: "Buddy - Golden Retriever", species: "dog", weightLb: 0 },
-					{ name: "40lb", species: "dog", weightLb: 0 },
-					{ name: "4yo", species: "dog", weightLb: 0 },
+					{ name: "Buddy - Golden Retriever", species: "dog", weightLb: 40 },
+					{ name: "40lb", species: "dog", weightLb: 40 },
+					{ name: "4yo", species: "dog", weightLb: 40 },
 				],
 			}),
 		);
 		expect(b.pets).toHaveLength(1);
-		expect(b.pets[0].name).toBe("Buddy - Golden Retriever");
+		expect(b.pets[0].name).toBe("Buddy");
+		expect(b.pets[0].breed).toBe("Golden Retriever");
+		expect(b.pets[0].species).toBe("dog");
 		expect(b.pets[0].weightLb).toBe(40);
 		expect(b.pets[0].ageYears).toBe(4);
+	});
+
+	it("recovers a CAT from the typed name (the Yuzu bug)", () => {
+		const b = normalizeBriefPets(
+			brief({
+				pets: [
+					{ name: "Yuzu - Snowshoe Cat", species: "dog", weightLb: 40 },
+					{ name: "10lbs", species: "dog", weightLb: 40 },
+					{ name: "1yo", species: "dog", weightLb: 40 },
+				],
+			}),
+		);
+		expect(b.pets).toHaveLength(1);
+		expect(b.pets[0].name).toBe("Yuzu");
+		expect(b.pets[0].species).toBe("cat");
+		expect(b.pets[0].breed).toBe("Snowshoe");
+		expect(b.pets[0].weightLb).toBe(10); // user "10lbs" overrides the 40 default
+		expect(b.pets[0].ageYears).toBe(1);
 	});
 
 	it("is a no-op for a single well-formed pet", () => {
