@@ -5,7 +5,15 @@
  */
 
 import type { ItineraryDay, PackingList, RestaurantPick } from "../shared/types.js";
-import { createItineraryDay, createPackingList } from "../shared/notion-client.js";
+import {
+	createItineraryDay,
+	createPackingList,
+	clearGeneratedPagesForTrip,
+	mapLimit,
+} from "../shared/notion-client.js";
+
+/** Max Notion writes in flight; the SDK retries 429s, ~4 is safely fast. */
+const WRITE_CONCURRENCY = 4;
 
 export interface PlanTripResult {
 	days: ItineraryDay[];
@@ -32,13 +40,22 @@ export async function writeItinerary(
 	const packingLists = planTripResult.packingLists ?? [];
 	const restaurants = planTripResult.restaurants ?? [];
 
-	const dayPageIds: string[] = [];
-	for (let i = 0; i < days.length; i++) {
-		const day = days[i];
-		const dayRestaurants = restaurants[i] ?? [];
+	// Replace, don't duplicate: clear prior generated pages for this trip.
+	try {
+		await clearGeneratedPagesForTrip(tripId);
+	} catch (err) {
+		console.warn(
+			`writeItinerary: cleanup of prior pages failed (continuing): ${
+				err instanceof Error ? err.message : String(err)
+			}`,
+		);
+	}
+
+	// Schema discovery is cached by the cleanup call above, so the parallel
+	// creates below reuse it rather than each re-fetching the schema.
+	const dayPageIds = await mapLimit(days, WRITE_CONCURRENCY, async (day, i) => {
 		try {
-			const id = await createItineraryDay(tripId, day, dayRestaurants);
-			dayPageIds.push(id);
+			return await createItineraryDay(tripId, day, restaurants[i] ?? []);
 		} catch (err) {
 			throw new Error(
 				`writeItinerary: failed creating day ${day.dayNumber} (${day.date}) for trip ${tripId}: ${
@@ -46,21 +63,23 @@ export async function writeItinerary(
 				}`,
 			);
 		}
-	}
+	});
 
-	const packingPageIds: string[] = [];
-	for (const list of packingLists) {
-		try {
-			const id = await createPackingList(tripId, list);
-			packingPageIds.push(id);
-		} catch (err) {
-			throw new Error(
-				`writeItinerary: failed creating packing list "${list.forTravelerId}" (${list.category}) for trip ${tripId}: ${
-					err instanceof Error ? err.message : String(err)
-				}`,
-			);
-		}
-	}
+	const packingPageIds = await mapLimit(
+		packingLists,
+		WRITE_CONCURRENCY,
+		async (list) => {
+			try {
+				return await createPackingList(tripId, list);
+			} catch (err) {
+				throw new Error(
+					`writeItinerary: failed creating packing list "${list.forTravelerId}" (${list.category}) for trip ${tripId}: ${
+						err instanceof Error ? err.message : String(err)
+					}`,
+				);
+			}
+		},
+	);
 
 	return { dayPageIds, packingPageIds };
 }

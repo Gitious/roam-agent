@@ -15,7 +15,6 @@ import {
 	findItineraryDayPage,
 	readDayFromPage,
 	applyRerouteToDayPage,
-	listPlacesAlternatives,
 } from "../shared/notion-client.js";
 import { rerouteForCondition } from "../brain/rerouteForCondition.js";
 import { FALLBACK_PLACES } from "./fallbackPlaces.js";
@@ -64,19 +63,6 @@ function fallbackAlternatives(area: string): Stop[] {
 	return near.length > 0 ? near : all;
 }
 
-async function alternativesFor(tripId: string, area: string): Promise<Stop[]> {
-	try {
-		const fromSync = await listPlacesAlternatives(tripId, area);
-		if (fromSync.length > 0) return fromSync;
-	} catch (err) {
-		console.warn(
-			"onWeatherAlert: Places Sync alternatives unavailable:",
-			err instanceof Error ? err.message : String(err),
-		);
-	}
-	return fallbackAlternatives(area);
-}
-
 export async function handleWeatherAlert(events: WebhookEvent[]): Promise<void> {
 	for (const event of events) {
 		try {
@@ -118,7 +104,7 @@ export async function handleWeatherAlert(events: WebhookEvent[]): Promise<void> 
 				continue;
 			}
 
-			const alternatives = await alternativesFor(tripId, alert.affectedArea);
+			const alternatives = fallbackAlternatives(alert.affectedArea);
 			const reroute = await rerouteForCondition(day, alert, alternatives);
 			await applyRerouteToDayPage(pageId, reroute, alert);
 

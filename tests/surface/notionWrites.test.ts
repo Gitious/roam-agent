@@ -7,10 +7,23 @@ import type {
 
 const createItineraryDay = vi.fn(async () => "day-page-id");
 const createPackingList = vi.fn(async () => "packing-page-id");
+const clearGeneratedPagesForTrip = vi.fn(async () => undefined);
 
 vi.mock("../../src/shared/notion-client.js", () => ({
 	createItineraryDay: (...args: unknown[]) => createItineraryDay(...args),
 	createPackingList: (...args: unknown[]) => createPackingList(...args),
+	clearGeneratedPagesForTrip: (...args: unknown[]) =>
+		clearGeneratedPagesForTrip(...args),
+	// Real (pure) implementation so order/args assertions stay meaningful.
+	mapLimit: async <T, R>(
+		items: T[],
+		_limit: number,
+		fn: (item: T, i: number) => Promise<R>,
+	): Promise<R[]> => {
+		const out: R[] = [];
+		for (let i = 0; i < items.length; i++) out.push(await fn(items[i], i));
+		return out;
+	},
 }));
 
 import { writeItinerary } from "../../src/surface/notionWrites.js";
@@ -65,6 +78,17 @@ describe("writeItinerary", () => {
 	beforeEach(() => {
 		createItineraryDay.mockClear();
 		createPackingList.mockClear();
+		clearGeneratedPagesForTrip.mockClear();
+	});
+
+	it("clears prior generated pages before writing new ones (idempotent)", async () => {
+		await writeItinerary("trip-1", {
+			days: [day(1)],
+			packingLists: [],
+			restaurants: [],
+		});
+		expect(clearGeneratedPagesForTrip).toHaveBeenCalledWith("trip-1");
+		expect(clearGeneratedPagesForTrip).toHaveBeenCalledBefore(createItineraryDay);
 	});
 
 	it("writes N day pages + M packing pages and threads per-day restaurants", async () => {
