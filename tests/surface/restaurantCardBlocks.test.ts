@@ -121,9 +121,11 @@ describe("RESTAURANT_PICK_SCHEMA rich fields", () => {
 		for (const f of ["photoUrl", "menuItems", "hours", "bookingUrl"]) {
 			expect(pick.properties).toHaveProperty(f);
 		}
+		// maxItems removed: Anthropic structured-output schema rejects it
+		// (the prompt asks for 2-3 dishes; the model self-limits).
 		expect(pick.properties.menuItems).toMatchObject({
 			type: "array",
-			maxItems: 3,
+			items: { type: "string" },
 		});
 	});
 

@@ -151,7 +151,7 @@ const RESTAURANT_PICK_SCHEMA = {
 		address: { type: "string" },
 		mapsUrl: { type: "string" },
 		photoUrl: { type: "string" },
-		menuItems: { type: "array", items: { type: "string" }, maxItems: 3 },
+		menuItems: { type: "array", items: { type: "string" } },
 		hours: { type: "string" },
 		bookingUrl: { type: "string" },
 	},
