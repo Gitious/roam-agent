@@ -11,7 +11,7 @@ import * as Builder from "@notionhq/workers/builder";
 import type { SyncChangeUpsert } from "@notionhq/workers";
 import { parseTripPage } from "../tools/parseTripPage.js";
 import { getNotionClient } from "../shared/notion-client.js";
-import { structuredCall, WEB_SEARCH_TOOL } from "../brain/anthropic.js";
+import { structuredCall, WEB_SEARCH_TOOL, HAIKU_MODEL } from "../brain/anthropic.js";
 
 const TRIPS_DS =
 	process.env.TRIPS_DATA_SOURCE_ID ??
@@ -64,6 +64,7 @@ async function findPois(destination: string, interests: string[]): Promise<PoiRe
 				"Find 5 POIs.",
 			schema: POI_SCHEMA as unknown as Record<string, unknown>,
 			tools: [WEB_SEARCH_TOOL],
+			model: HAIKU_MODEL, // cheaper model for the recurring 6h places sync
 			maxTokens: 4096,
 		});
 		return Array.isArray(result.pois) ? result.pois.slice(0, 5) : [];
