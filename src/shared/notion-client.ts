@@ -20,7 +20,7 @@
  */
 
 import { Client } from "@notionhq/client";
-import type { ItineraryDay, PackingList, RestaurantPick, TripBrief } from "./types.js";
+import type { ItineraryDay, PackingList, RestaurantPick, Stop, TripBrief } from "./types.js";
 import { parseTripPage } from "../tools/parseTripPage.js";
 
 let cachedClient: Client | null = null;
@@ -167,6 +167,7 @@ export function _resetSchemaCache(): void {
 // --- Notion value / block builders ----------------------------------------
 
 type Json = Record<string, unknown>;
+const NOTION_CHILDREN_CHUNK_SIZE = 100;
 
 function rt(content: string, link?: string): Json {
 	const text: Json = { content };
@@ -212,6 +213,57 @@ function firstOfType(schema: TargetSchema, type: string): string | undefined {
 	return schema.byType[type]?.[0];
 }
 
+function propByPreferredNames(
+	schema: TargetSchema,
+	type: string,
+	preferredNames: string[],
+	envName?: string,
+): string | undefined {
+	const configured = envName ? process.env[envName] : undefined;
+	if (configured) {
+		if ((schema.byType[type] ?? []).includes(configured)) return configured;
+		throw new Error(
+			`${envName}=${configured} does not exist as a ${type} property on data source ${schema.dataSourceId}.`,
+		);
+	}
+
+	const candidates = schema.byType[type] ?? [];
+	for (const preferred of preferredNames) {
+		const exact = candidates.find(
+			(name) => name.toLowerCase() === preferred.toLowerCase(),
+		);
+		if (exact) return exact;
+	}
+	return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+async function appendChildBlocks(parentId: string, blocks: Json[]): Promise<void> {
+	const notion = getNotionClient();
+	for (let i = 0; i < blocks.length; i += NOTION_CHILDREN_CHUNK_SIZE) {
+		await notion.blocks.children.append({
+			block_id: parentId,
+			children: blocks.slice(i, i + NOTION_CHILDREN_CHUNK_SIZE) as never,
+		});
+	}
+}
+
+async function createPageWithChildren(args: {
+	dataSourceId: string;
+	properties: Json;
+	children: Json[];
+}): Promise<string> {
+	const notion = getNotionClient();
+	const firstChildren = args.children.slice(0, NOTION_CHILDREN_CHUNK_SIZE);
+	const remaining = args.children.slice(NOTION_CHILDREN_CHUNK_SIZE);
+	const created = await notion.pages.create({
+		parent: { type: "data_source_id", data_source_id: args.dataSourceId },
+		properties: args.properties as never,
+		children: firstChildren as never,
+	});
+	if (remaining.length > 0) await appendChildBlocks(created.id, remaining);
+	return created.id;
+}
+
 /** Caption marker that tags the machine-readable itinerary-day code block. */
 const DAY_JSON_MARKER = "roam-agent:itinerary-day-json";
 
@@ -249,6 +301,31 @@ function blockPlainText(block: Json): string {
 	return spans
 		.map((s) => s.plain_text ?? s.text?.content ?? "")
 		.join("");
+}
+
+function propRichText(prop: unknown): string {
+	const p = prop as
+		| { rich_text?: Array<{ plain_text?: string }>; title?: Array<{ plain_text?: string }> }
+		| undefined;
+	return [...(p?.rich_text ?? []), ...(p?.title ?? [])]
+		.map((s) => s.plain_text ?? "")
+		.join("")
+		.trim();
+}
+
+function propSelect(prop: unknown): string {
+	const p = prop as { select?: { name?: string } } | undefined;
+	return p?.select?.name ?? "";
+}
+
+function propNumber(prop: unknown): number {
+	const p = prop as { number?: number } | undefined;
+	return typeof p?.number === "number" ? p.number : 0;
+}
+
+function propCheckbox(prop: unknown): boolean {
+	const p = prop as { checkbox?: boolean } | undefined;
+	return Boolean(p?.checkbox);
 }
 
 // --- Itinerary day write ---------------------------------------------------
@@ -315,7 +392,6 @@ export async function createItineraryDay(
 	day: ItineraryDay,
 	restaurants: RestaurantPick[] = [],
 ): Promise<string> {
-	const notion = getNotionClient();
 	const { targets } = await resolveTargets(tripId);
 	const schema = targets.itineraryDays;
 	if (!schema) {
@@ -331,25 +407,27 @@ export async function createItineraryDay(
 	if (schema.tripRelationProp) {
 		props[schema.tripRelationProp] = { relation: [{ id: tripId }] };
 	}
-	setIf(props, schema, firstOfType(schema, "date"), {
+	setIf(props, schema, propByPreferredNames(schema, "date", ["Date"], "NOTION_ITINERARY_DATE_PROP"), {
 		__type: "date",
 		date: { start: day.date },
 	});
-	setIf(props, schema, firstOfType(schema, "number"), {
+	setIf(props, schema, propByPreferredNames(schema, "number", ["Day Number", "Day"], "NOTION_ITINERARY_DAY_NUMBER_PROP"), {
 		__type: "number",
 		number: day.dayNumber,
 	});
-	setIf(props, schema, firstOfType(schema, "url"), {
+	setIf(props, schema, propByPreferredNames(schema, "url", ["Maps URL", "Route URL"], "NOTION_ITINERARY_MAPS_URL_PROP"), {
 		__type: "url",
 		url: day.mapsUrl,
 	});
 
-	const created = await notion.pages.create({
-		parent: { type: "data_source_id", data_source_id: schema.dataSourceId },
-		properties: props as never,
-		children: dayBlocks(day, restaurants) as never,
+	const existing = await findItineraryDayPage(tripId, day.dayNumber);
+	if (existing) await archivePage(existing);
+
+	return createPageWithChildren({
+		dataSourceId: schema.dataSourceId,
+		properties: props,
+		children: dayBlocks(day, restaurants),
 	});
-	return created.id;
 }
 
 // --- Packing list write ----------------------------------------------------
@@ -390,7 +468,6 @@ export async function createPackingList(
 	tripId: string,
 	list: PackingList,
 ): Promise<string> {
-	const notion = getNotionClient();
 	const { targets } = await resolveTargets(tripId);
 	const schema = targets.packingLists;
 	if (!schema) {
@@ -406,26 +483,148 @@ export async function createPackingList(
 	if (schema.tripRelationProp) {
 		props[schema.tripRelationProp] = { relation: [{ id: tripId }] };
 	}
-	setIf(props, schema, firstOfType(schema, "select"), {
+	setIf(props, schema, propByPreferredNames(schema, "select", ["Category"], "NOTION_PACKING_CATEGORY_PROP"), {
 		__type: "select",
 		select: { name: list.category },
 	});
-	setIf(props, schema, firstOfType(schema, "rich_text"), {
+	setIf(props, schema, propByPreferredNames(schema, "rich_text", ["For"], "NOTION_PACKING_FOR_PROP"), {
 		__type: "rich_text",
 		rich_text: [rt(list.forTravelerId || "")],
 	});
 
-	const created = await notion.pages.create({
-		parent: { type: "data_source_id", data_source_id: schema.dataSourceId },
-		properties: props as never,
-		children: packingBlocks(list) as never,
+	const existing = await findPackingListPage(tripId, packingTitle(list));
+	if (existing) await archivePage(existing);
+
+	return createPageWithChildren({
+		dataSourceId: schema.dataSourceId,
+		properties: props,
+		children: packingBlocks(list),
 	});
-	return created.id;
+}
+
+async function archivePage(pageId: string): Promise<void> {
+	const notion = getNotionClient();
+	await notion.pages.update({ page_id: pageId, archived: true });
+}
+
+async function findPackingListPage(
+	tripId: string,
+	title: string,
+): Promise<string | null> {
+	const notion = getNotionClient();
+	const { targets } = await resolveTargets(tripId);
+	const schema = targets.packingLists;
+	if (!schema) return null;
+
+	const filter = schema.tripRelationProp
+		? { property: schema.tripRelationProp, relation: { contains: tripId } }
+		: undefined;
+
+	let cursor: string | undefined;
+	do {
+		const res = (await notion.dataSources.query({
+			data_source_id: schema.dataSourceId,
+			start_cursor: cursor,
+			page_size: 100,
+			...(filter ? { filter: filter as never } : {}),
+		})) as {
+			results: Array<{ id: string; properties?: AnyProps }>;
+			has_more: boolean;
+			next_cursor: string | null;
+		};
+
+		for (const page of res.results) {
+			const titleEntry = Object.values(page.properties ?? {}).find(
+				(p) => p.type === "title",
+			) as { title?: Array<{ plain_text?: string }> } | undefined;
+			const titleText = (titleEntry?.title ?? [])
+				.map((t) => t.plain_text ?? "")
+				.join("");
+			if (titleText === title) return page.id;
+		}
+		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
+	} while (cursor);
+	return null;
+}
+
+// --- Places Sync read ------------------------------------------------------
+
+function placePageToStop(page: { id: string; properties?: Record<string, unknown> }): Stop | null {
+	const props = page.properties ?? {};
+	const name = propRichText(props.Name);
+	if (!name) return null;
+	const categoryRaw = propSelect(props.Category);
+	const category = (
+		["scenic", "meal", "hotel", "vet", "park", "fuel", "coffee", "activity"].includes(categoryRaw)
+			? categoryRaw
+			: "activity"
+	) as Stop["category"];
+
+	return {
+		id: `places-sync:${page.id}`,
+		name,
+		category,
+		lat: propNumber(props.Lat),
+		lng: propNumber(props.Lng),
+		arriveTime: "",
+		durationMinutes: 60,
+		reason: propRichText(props.Reason) || "Places Sync alternative",
+		petFriendly: propCheckbox(props["Pet Friendly"]),
+	};
+}
+
+/**
+ * Read reroute alternatives from the worker-managed Places Sync data source.
+ * Set NOTION_PLACES_SYNC_DS to the Places Sync data source ID after deploy.
+ */
+export async function listPlacesAlternatives(
+	tripId: string,
+	area: string,
+): Promise<Stop[]> {
+	const dataSourceId = process.env.NOTION_PLACES_SYNC_DS;
+	if (!dataSourceId) return [];
+
+	const notion = getNotionClient();
+	const out: Stop[] = [];
+	const areaLower = area.toLowerCase();
+	let cursor: string | undefined;
+	do {
+		const res = (await notion.dataSources.query({
+			data_source_id: dataSourceId,
+			start_cursor: cursor,
+			page_size: 100,
+		})) as {
+			results: Array<{ id: string; properties?: Record<string, unknown> }>;
+			has_more: boolean;
+			next_cursor: string | null;
+		};
+
+		for (const page of res.results) {
+			const props = page.properties ?? {};
+			if (propRichText(props["Trip ID"]) !== tripId) continue;
+			const near = propRichText(props.Near).toLowerCase();
+			const name = propRichText(props.Name).toLowerCase();
+			if (
+				areaLower &&
+				!areaLower.includes(near) &&
+				!near.includes(areaLower) &&
+				!areaLower.includes(name) &&
+				!name.includes(areaLower)
+			) {
+				continue;
+			}
+			const stop = placePageToStop(page);
+			if (stop) out.push(stop);
+		}
+		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
+	} while (cursor);
+
+	return out.slice(0, 10);
 }
 
 // --- Weather-alert reroute helpers ----------------------------------------
 
-import type { RerouteEvent, Stop, WeatherAlert } from "./types.js";
+import type { RerouteEvent, WeatherAlert } from "./types.js";
 
 type BlockList = { results: Array<Json & { id: string; type: string }> };
 
@@ -473,7 +672,12 @@ export async function findItineraryDayPage(
 
 		for (const page of res.results) {
 			const props = page.properties ?? {};
-			const numName = firstOfType(schema, "number");
+			const numName = propByPreferredNames(
+				schema,
+				"number",
+				["Day Number", "Day"],
+				"NOTION_ITINERARY_DAY_NUMBER_PROP",
+			);
 			const num = numName
 				? (props[numName] as { number?: number } | undefined)?.number
 				: undefined;
@@ -520,6 +724,25 @@ function strikeSpan(content: string): Json {
 	};
 }
 
+function normalizeStopName(name: string): string {
+	return name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function isSameAlert(a: WeatherAlert, b: WeatherAlert): boolean {
+	return (
+		a.source === b.source &&
+		a.event === b.event &&
+		a.startsAt === b.startsAt &&
+		a.affectedArea === b.affectedArea
+	);
+}
+
+function stopMatches(candidate: Stop, target: Stop | undefined): boolean {
+	if (!target) return false;
+	if (candidate.id && target.id && candidate.id === target.id) return true;
+	return normalizeStopName(candidate.name) === normalizeStopName(target.name);
+}
+
 /**
  * Apply a reroute to a day page: strike the old stop's bullet, append the
  * new stop, refresh the embedded JSON, and add a timestamped annotation.
@@ -531,14 +754,29 @@ export async function applyRerouteToDayPage(
 ): Promise<void> {
 	const notion = getNotionClient();
 	const children = await listAllChildren(pageId);
+	const day = await readDayFromPage(pageId);
+	if (day?.weatherAlerts?.some((existing) => isSameAlert(existing, alert))) {
+		return;
+	}
+	const matchedOldStop = day?.stops.find((s) =>
+		stopMatches(s, reroute.oldStop),
+	);
+	if (!matchedOldStop) {
+		console.warn(
+			`applyRerouteToDayPage: old stop not found on page ${pageId}; skipping mutation`,
+		);
+		return;
+	}
 
 	// 1. Strike through the old stop's bullet.
-	const oldName = reroute.oldStop?.name ?? "";
+	const oldName = matchedOldStop.name;
 	if (oldName) {
 		const target = children.find(
 			(b) =>
 				b.type === "bulleted_list_item" &&
-				blockPlainText(b).toLowerCase().startsWith(oldName.toLowerCase()),
+				normalizeStopName(blockPlainText(b)).startsWith(
+					normalizeStopName(oldName),
+				),
 		);
 		if (target) {
 			await notion.blocks.update({
@@ -551,10 +789,9 @@ export async function applyRerouteToDayPage(
 	}
 
 	// 2. Refresh the embedded ItineraryDay JSON with the swapped stop.
-	const day = await readDayFromPage(pageId);
 	if (day) {
 		day.stops = day.stops.map((s: Stop) =>
-			s.name === reroute.oldStop?.name ? reroute.newStop : s,
+			stopMatches(s, matchedOldStop) ? reroute.newStop : s,
 		);
 		day.weatherAlerts = [...(day.weatherAlerts ?? []), alert];
 		const codeBlock = children.find((b) => {

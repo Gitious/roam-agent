@@ -8,20 +8,33 @@ interface PackingListInput {
 	travelerJson: string;
 	destinations: string[];
 	durationDays: number;
-	interests?: string[];
-	weatherByDay?: string[];
-	isPet?: boolean;
+	interests?: string[] | null;
+	weatherByDay?: string[] | null;
+	isPet?: boolean | null;
 }
 
 function parseTraveler(raw: string, isPet: boolean): Traveler | PetProfile {
-	const parsed: unknown = JSON.parse(raw);
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch (err) {
+		throw new Error(
+			`packingListFor: travelerJson was not valid JSON: ${(err as Error).message}`,
+		);
+	}
 	if (typeof parsed !== "object" || parsed === null) {
 		throw new Error("packingListFor: travelerJson must be an object");
 	}
 	const obj = parsed as Record<string, unknown>;
+	if (typeof obj.name !== "string" || obj.name.trim().length === 0) {
+		throw new Error("packingListFor: travelerJson.name is required");
+	}
 	if (isPet || "species" in obj) {
+		if ("weightLb" in obj && typeof obj.weightLb !== "number") {
+			throw new Error("packingListFor: pet weightLb must be a number when present");
+		}
 		return {
-			name: typeof obj.name === "string" ? obj.name : "Unnamed",
+			name: obj.name,
 			species:
 				obj.species === "cat" || obj.species === "other"
 					? obj.species
@@ -33,7 +46,7 @@ function parseTraveler(raw: string, isPet: boolean): Traveler | PetProfile {
 		};
 	}
 	return {
-		name: typeof obj.name === "string" ? obj.name : "Unnamed",
+		name: obj.name,
 		...(typeof obj.age === "number" ? { age: obj.age } : {}),
 	};
 }
@@ -42,7 +55,7 @@ export const packingListForTool = {
 	title: "Packing List For Traveler",
 	description:
 		"Generate a categorized packing list for a single traveler (human or pet). " +
-		"Inputs are a traveler JSON, destinations, trip duration, and optional weather/interests. " +
+		"Inputs are a traveler JSON, destinations, trip duration, and nullable weather/interests fields. " +
 		"Use when the user asks 'what should I pack' or wants a list per traveler.",
 	schema: j.object({
 		travelerJson: j
@@ -54,15 +67,18 @@ export const packingListForTool = {
 		durationDays: j.number().describe("Number of days for the trip."),
 		interests: j
 			.array(j.string())
-			.describe("Optional interests / activities to inform the list."),
+			.describe("Interests / activities to inform the list, or null.")
+			.nullable(),
 		weatherByDay: j
 			.array(j.string())
-			.describe("Optional per-day weather summaries."),
+			.describe("Per-day weather summaries, or null.")
+			.nullable(),
 		isPet: j
 			.boolean()
 			.describe(
-				"True if travelerJson represents a pet (will use pet-specific items).",
-			),
+				"True if travelerJson represents a pet, false for human, or null to infer from species.",
+			)
+			.nullable(),
 	}),
 	execute: async (input: PackingListInput, _ctx: CapabilityContext) =>
 		safeCall("packingListForTool", async () => {
@@ -70,8 +86,8 @@ export const packingListForTool = {
 			return packingListFor(traveler, {
 				destinations: input.destinations,
 				durationDays: input.durationDays,
-				interests: input.interests,
-				weatherByDay: input.weatherByDay,
+				interests: input.interests ?? undefined,
+				weatherByDay: input.weatherByDay ?? undefined,
 			});
 		}),
 } as const;

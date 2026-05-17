@@ -15,10 +15,10 @@ const DIETARY_VALUES: readonly Dietary[] = [
 
 interface RestaurantsForInput {
 	location: string;
-	dietary?: string[];
+	dietary?: string[] | null;
 }
 
-function normalizeDietary(values: string[] | undefined): Dietary[] {
+function normalizeDietary(values: string[] | null | undefined): Dietary[] {
 	if (!values) return [];
 	const out: Dietary[] = [];
 	for (const v of values) {
@@ -40,8 +40,9 @@ export const restaurantsForTool = {
 		dietary: j
 			.array(j.string())
 			.describe(
-				"Dietary restrictions: vegetarian, vegan, gluten_free, halal, kosher, dairy_free.",
-			),
+				"Dietary restrictions (vegetarian, vegan, gluten_free, halal, kosher, dairy_free), or null.",
+			)
+			.nullable(),
 	}),
 	execute: async (input: RestaurantsForInput, _ctx: CapabilityContext) =>
 		safeCall("restaurantsForTool", async () => {

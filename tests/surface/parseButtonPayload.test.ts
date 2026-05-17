@@ -9,8 +9,18 @@ describe("parseTripPageId", () => {
 		expect(parseTripPageId(capture)).toBe(REAL_ID);
 	});
 
-	it("fallback: flat body.id", () => {
-		expect(parseTripPageId({ id: REAL_ID })).toBe(REAL_ID);
+	it("fallback: flat page object body.id", () => {
+		expect(parseTripPageId({ object: "page", id: REAL_ID })).toBe(REAL_ID);
+	});
+
+	it("prefers entity page id over a top-level webhook event id", () => {
+		const eventId = "11111111-1111-4111-8111-111111111111";
+		expect(
+			parseTripPageId({
+				id: eventId,
+				entity: { object: "page", id: REAL_ID },
+			}),
+		).toBe(REAL_ID);
 	});
 
 	it("fallback: body.page.id", () => {
@@ -57,9 +67,12 @@ describe("parseTripPageId", () => {
 	});
 
 	it("normalizes an undashed 32-hex id to canonical dashed lowercase", () => {
-		expect(parseTripPageId({ id: "0F685B84D8614BCDB320B461C9533E12" })).toBe(
-			REAL_ID,
-		);
+		expect(
+			parseTripPageId({
+				object: "page",
+				id: "0F685B84D8614BCDB320B461C9533E12",
+			}),
+		).toBe(REAL_ID);
 	});
 
 	it("returns null for malformed / missing payloads (never throws)", () => {
@@ -75,7 +88,7 @@ describe("parseTripPageId", () => {
 
 	it("prefers data.id over a stray non-id body.id", () => {
 		expect(
-			parseTripPageId({ id: "garbage", data: { id: REAL_ID } }),
+			parseTripPageId({ id: "garbage", data: { object: "page", id: REAL_ID } }),
 		).toBe(REAL_ID);
 	});
 });
