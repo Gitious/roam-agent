@@ -6,3 +6,16 @@ node_modules/
 workers.*.json
 workers.json
 .DS_Store
+
+# Internal docs — never commit. Anything we want public lives in src/, spec/,
+# README.md, or .env.example. Anything starting with STATUS/HANDOFF/NOTES,
+# anything under .internal/, and anything ending in .local.md is local-only.
+STATUS.md
+STATUS.txt
+HANDOFF.md
+HANDOFF.txt
+NOTES.md
+NOTES.txt
+/.internal/
+*.local.md
+*.local.txt
