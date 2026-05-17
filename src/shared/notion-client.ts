@@ -465,6 +465,59 @@ export async function createPackingList(
 	return created.id;
 }
 
+// --- Idempotent replace ----------------------------------------------------
+
+async function trashRelatedPages(
+	schema: TargetSchema | undefined,
+	tripId: string,
+): Promise<number> {
+	if (!schema?.tripRelationProp) return 0;
+	const notion = getNotionClient();
+	let trashed = 0;
+	let cursor: string | undefined;
+	do {
+		const res = (await notion.dataSources.query({
+			data_source_id: schema.dataSourceId,
+			start_cursor: cursor,
+			page_size: 100,
+			filter: {
+				property: schema.tripRelationProp,
+				relation: { contains: tripId },
+			} as never,
+		})) as { results: Array<{ id: string }>; has_more: boolean; next_cursor: string | null };
+
+		for (const page of res.results) {
+			try {
+				await notion.pages.update({ page_id: page.id, in_trash: true } as never);
+				trashed++;
+			} catch (err) {
+				console.warn(
+					`trashRelatedPages: could not trash ${page.id}:`,
+					err instanceof Error ? err.message : String(err),
+				);
+			}
+		}
+		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
+	} while (cursor);
+	return trashed;
+}
+
+/**
+ * Make Plan Trip idempotent: trash any previously-generated Itinerary Day
+ * and Packing List pages for this trip before fresh ones are written, so
+ * re-clicking the button replaces rather than duplicates.
+ */
+export async function clearGeneratedPagesForTrip(tripId: string): Promise<void> {
+	const { targets } = await resolveTargets(tripId);
+	const [days, packing] = await Promise.all([
+		trashRelatedPages(targets.itineraryDays, tripId),
+		trashRelatedPages(targets.packingLists, tripId),
+	]);
+	console.log(
+		`clearGeneratedPagesForTrip: trashed ${days} itinerary + ${packing} packing pages for trip ${tripId}`,
+	);
+}
+
 // --- Weather-alert reroute helpers ----------------------------------------
 
 import type { RerouteEvent, Stop, WeatherAlert } from "./types.js";
