@@ -5,7 +5,11 @@
  */
 
 import type { ItineraryDay, PackingList, RestaurantPick } from "../shared/types.js";
-import { createItineraryDay, createPackingList } from "../shared/notion-client.js";
+import {
+	createItineraryDay,
+	createPackingList,
+	clearGeneratedPagesForTrip,
+} from "../shared/notion-client.js";
 
 export interface PlanTripResult {
 	days: ItineraryDay[];
@@ -31,6 +35,17 @@ export async function writeItinerary(
 	const days = planTripResult.days ?? [];
 	const packingLists = planTripResult.packingLists ?? [];
 	const restaurants = planTripResult.restaurants ?? [];
+
+	// Replace, don't duplicate: clear prior generated pages for this trip.
+	try {
+		await clearGeneratedPagesForTrip(tripId);
+	} catch (err) {
+		console.warn(
+			`writeItinerary: cleanup of prior pages failed (continuing): ${
+				err instanceof Error ? err.message : String(err)
+			}`,
+		);
+	}
 
 	const dayPageIds: string[] = [];
 	for (let i = 0; i < days.length; i++) {
