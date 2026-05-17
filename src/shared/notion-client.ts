@@ -229,6 +229,39 @@ export function _resetSchemaCache(): void {
 
 type Json = Record<string, unknown>;
 
+// Notion API caps page creation + block append at 100 children per request.
+const NOTION_CHILDREN_CHUNK_SIZE = 100;
+
+async function appendChildBlocks(
+	parentId: string,
+	blocks: Json[],
+): Promise<void> {
+	const notion = getNotionClient();
+	for (let i = 0; i < blocks.length; i += NOTION_CHILDREN_CHUNK_SIZE) {
+		await notion.blocks.children.append({
+			block_id: parentId,
+			children: blocks.slice(i, i + NOTION_CHILDREN_CHUNK_SIZE) as never,
+		});
+	}
+}
+
+async function createPageWithChildren(args: {
+	dataSourceId: string;
+	properties: Json;
+	children: Json[];
+}): Promise<string> {
+	const notion = getNotionClient();
+	const first = args.children.slice(0, NOTION_CHILDREN_CHUNK_SIZE);
+	const rest = args.children.slice(NOTION_CHILDREN_CHUNK_SIZE);
+	const created = await notion.pages.create({
+		parent: { type: "data_source_id", data_source_id: args.dataSourceId },
+		properties: args.properties as never,
+		children: first as never,
+	});
+	if (rest.length > 0) await appendChildBlocks(created.id, rest);
+	return created.id;
+}
+
 function rt(content: string, link?: string): Json {
 	const text: Json = { content };
 	if (link) text.link = { url: link };
@@ -447,12 +480,11 @@ export async function createItineraryDay(
 	setText(props, schema, ["weather"], day.weatherSummary);
 	if (day.notes) setText(props, schema, ["notes"], day.notes);
 
-	const created = await notion.pages.create({
-		parent: { type: "data_source_id", data_source_id: schema.dataSourceId },
-		properties: props as never,
-		children: dayBlocks(day, restaurants) as never,
+	return createPageWithChildren({
+		dataSourceId: schema.dataSourceId,
+		properties: props,
+		children: dayBlocks(day, restaurants),
 	});
-	return created.id;
 }
 
 // --- Packing list write ----------------------------------------------------
@@ -518,12 +550,11 @@ export async function createPackingList(
 		rich_text: [rt(list.forTravelerId || "")],
 	});
 
-	const created = await notion.pages.create({
-		parent: { type: "data_source_id", data_source_id: schema.dataSourceId },
-		properties: props as never,
-		children: packingBlocks(list) as never,
+	return createPageWithChildren({
+		dataSourceId: schema.dataSourceId,
+		properties: props,
+		children: packingBlocks(list),
 	});
-	return created.id;
 }
 
 // --- Bounded concurrency ---------------------------------------------------
@@ -709,9 +740,32 @@ function strikeSpan(content: string): Json {
 	};
 }
 
+function normalizeStopName(name: string): string {
+	return name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function isSameAlert(a: WeatherAlert, b: WeatherAlert): boolean {
+	return (
+		a.source === b.source &&
+		a.event === b.event &&
+		a.startsAt === b.startsAt &&
+		a.affectedArea === b.affectedArea
+	);
+}
+
+function stopMatches(candidate: Stop, target: Stop | undefined): boolean {
+	if (!target) return false;
+	if (candidate.id && target.id && candidate.id === target.id) return true;
+	return normalizeStopName(candidate.name) === normalizeStopName(target.name);
+}
+
 /**
  * Apply a reroute to a day page: strike the old stop's bullet, append the
  * new stop, refresh the embedded JSON, and add a timestamped annotation.
+ *
+ * Idempotent: if the same alert (source/event/startsAt/affectedArea) has
+ * already been recorded on this day, this is a no-op. Also no-ops if the
+ * old stop named in `reroute` is no longer on the day (already rerouted).
  */
 export async function applyRerouteToDayPage(
 	pageId: string,
@@ -721,13 +775,30 @@ export async function applyRerouteToDayPage(
 	const notion = getNotionClient();
 	const children = await listAllChildren(pageId);
 
+	// Idempotency: skip if this alert is already recorded on the day.
+	const dayBefore = await readDayFromPage(pageId);
+	if (
+		dayBefore?.weatherAlerts?.some((existing) => isSameAlert(existing, alert))
+	) {
+		return;
+	}
+	const matchedOldStop = dayBefore?.stops.find((s) =>
+		stopMatches(s, reroute.oldStop),
+	);
+	if (dayBefore && !matchedOldStop) {
+		console.warn(
+			`applyRerouteToDayPage: old stop "${reroute.oldStop?.name ?? "(none)"}" not found on page ${pageId}; skipping mutation`,
+		);
+		return;
+	}
+
 	// 1. Strike through the old stop's bullet.
-	const oldName = reroute.oldStop?.name ?? "";
+	const oldName = (matchedOldStop?.name ?? reroute.oldStop?.name) ?? "";
 	if (oldName) {
 		const target = children.find(
 			(b) =>
 				b.type === "bulleted_list_item" &&
-				blockPlainText(b).toLowerCase().startsWith(oldName.toLowerCase()),
+				normalizeStopName(blockPlainText(b)).startsWith(normalizeStopName(oldName)),
 		);
 		if (target) {
 			await notion.blocks.update({
@@ -740,10 +811,10 @@ export async function applyRerouteToDayPage(
 	}
 
 	// 2. Refresh the embedded ItineraryDay JSON with the swapped stop.
-	const day = await readDayFromPage(pageId);
+	const day = dayBefore ?? (await readDayFromPage(pageId));
 	if (day) {
 		day.stops = day.stops.map((s: Stop) =>
-			s.name === reroute.oldStop?.name ? reroute.newStop : s,
+			stopMatches(s, matchedOldStop ?? reroute.oldStop) ? reroute.newStop : s,
 		);
 		day.weatherAlerts = [...(day.weatherAlerts ?? []), alert];
 		const codeBlock = children.find((b) => {
