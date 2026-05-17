@@ -1,5 +1,5 @@
 import type { RerouteFn, RerouteEvent } from "../shared/types.js";
-import { structuredCall } from "./anthropic.js";
+import { structuredCallWithUsage } from "./anthropic.js";
 import { startTimer } from "./logger.js";
 import { REROUTE_SYSTEM, REROUTE_USER } from "./prompts.js";
 import { REROUTE_EVENT_SCHEMA } from "./schemas.js";
@@ -19,7 +19,7 @@ export const rerouteForCondition: RerouteFn = async (
 		alternativesCount: alternatives.length,
 	});
 	try {
-		const result = await structuredCall<RerouteEvent>({
+		const result = await structuredCallWithUsage<RerouteEvent>({
 			functionName: FN,
 			system: REROUTE_SYSTEM,
 			user: REROUTE_USER({
