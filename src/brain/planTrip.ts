@@ -68,9 +68,11 @@ function detourToStop(
 }
 
 function mainMealLocation(day: ItineraryDay): string {
-	const mealStop = day.stops.find((s) => s.category === "meal");
-	if (mealStop) return mealStop.name;
-	return day.endLocation;
+	// Anchor the restaurant web_search to a REAL route city. The model's
+	// "meal" stop is a generic placeholder post-#25 (e.g. "Pet-Friendly
+	// Lunch Spot") with no city — using its name made restaurantsFor return
+	// famous-but-irrelevant spots (NYC/Boulder). endLocation is a real city.
+	return day.endLocation || day.startLocation;
 }
 
 async function mapLimit<T, R>(
