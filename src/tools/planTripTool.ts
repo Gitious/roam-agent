@@ -2,7 +2,7 @@ import { j } from "@notionhq/workers/schema-builder";
 import type { CapabilityContext } from "@notionhq/workers";
 import { planTrip } from "../brain/planTrip.js";
 import { parseTripPage } from "./parseTripPage.js";
-import { toJson } from "./_jsonValue.js";
+import { safeCall } from "./_safeCall.js";
 
 export const planTripTool = {
 	title: "Plan Trip",
@@ -19,10 +19,10 @@ export const planTripTool = {
 	execute: async (
 		{ tripId }: { tripId: string },
 		ctx: CapabilityContext,
-	) => {
-		const page = await ctx.notion.pages.retrieve({ page_id: tripId });
-		const brief = parseTripPage(page);
-		const result = await planTrip(brief);
-		return toJson(result);
-	},
+	) =>
+		safeCall("planTripTool", async () => {
+			const page = await ctx.notion.pages.retrieve({ page_id: tripId });
+			const brief = parseTripPage(page);
+			return planTrip(brief);
+		}),
 } as const;

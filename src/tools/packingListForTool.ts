@@ -2,7 +2,7 @@ import { j } from "@notionhq/workers/schema-builder";
 import type { CapabilityContext } from "@notionhq/workers";
 import type { Traveler, PetProfile } from "../shared/types.js";
 import { packingListFor } from "../brain/packingListFor.js";
-import { toJson } from "./_jsonValue.js";
+import { safeCall } from "./_safeCall.js";
 
 interface PackingListInput {
 	travelerJson: string;
@@ -64,14 +64,14 @@ export const packingListForTool = {
 				"True if travelerJson represents a pet (will use pet-specific items).",
 			),
 	}),
-	execute: async (input: PackingListInput, _ctx: CapabilityContext) => {
-		const traveler = parseTraveler(input.travelerJson, Boolean(input.isPet));
-		const list = await packingListFor(traveler, {
-			destinations: input.destinations,
-			durationDays: input.durationDays,
-			interests: input.interests,
-			weatherByDay: input.weatherByDay,
-		});
-		return toJson(list);
-	},
+	execute: async (input: PackingListInput, _ctx: CapabilityContext) =>
+		safeCall("packingListForTool", async () => {
+			const traveler = parseTraveler(input.travelerJson, Boolean(input.isPet));
+			return packingListFor(traveler, {
+				destinations: input.destinations,
+				durationDays: input.durationDays,
+				interests: input.interests,
+				weatherByDay: input.weatherByDay,
+			});
+		}),
 } as const;

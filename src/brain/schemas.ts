@@ -231,8 +231,7 @@ export const SCENIC_DETOURS_SCHEMA = {
 		detours: {
 			type: "array",
 			items: SCENIC_DETOUR_SCHEMA,
-			minItems: 3,
-			maxItems: 3,
+			minItems: 1,
 		},
 	},
 	required: ["detours"],
@@ -245,8 +244,7 @@ export const RESTAURANTS_FOR_SCHEMA = {
 		picks: {
 			type: "array",
 			items: RESTAURANT_PICK_SCHEMA,
-			minItems: 3,
-			maxItems: 3,
+			minItems: 1,
 		},
 	},
 	required: ["picks"],
