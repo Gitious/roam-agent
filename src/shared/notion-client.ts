@@ -863,20 +863,46 @@ function dayBlocks(day: ItineraryDay, restaurants: RestaurantPick[]): Json[] {
 		);
 	}
 
-	if (restaurants.length > 0) {
-		blocks.push(heading("Restaurants"));
-		for (const r of restaurants) {
-			blocks.push(...restaurantCardBlocks(r));
-		}
-	}
-
+	// Route link follows the itinerary; restaurants are tucked into ONE
+	// collapsed toggle so the day plan (stops / what to do) stays prominent
+	// instead of being buried under magazine cards.
 	blocks.push({
 		object: "block",
 		type: "paragraph",
 		paragraph: { rich_text: [rt("🗺️ Open route in Google Maps", day.mapsUrl)] },
 	});
+	const restToggle = restaurantToggleBlock(restaurants, day);
+	if (restToggle) blocks.push(restToggle);
 	blocks.push(dayJsonBlock(day));
 	return blocks;
+}
+
+/**
+ * All restaurant cards inside ONE collapsed toggle so the itinerary stays
+ * the prominent content. Best-effort: a bad card never breaks the page
+ * (restaurantCardBlocks already guards). Null when no restaurants.
+ */
+function restaurantToggleBlock(
+	restaurants: RestaurantPick[],
+	day: ItineraryDay,
+): Json | null {
+	if (!restaurants || restaurants.length === 0) return null;
+	const near = day.endLocation || day.startLocation || "the route";
+	const children: Json[] = [];
+	for (const r of restaurants) children.push(...restaurantCardBlocks(r));
+	if (children.length === 0) return null;
+	return {
+		object: "block",
+		type: "toggle",
+		toggle: {
+			rich_text: [
+				rt(
+					`🍽️ Restaurants near ${near} (${restaurants.length}) — tap to expand`,
+				),
+			],
+			children,
+		},
+	};
 }
 
 export async function createItineraryDay(
