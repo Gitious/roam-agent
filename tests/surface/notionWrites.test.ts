@@ -14,6 +14,16 @@ vi.mock("../../src/shared/notion-client.js", () => ({
 	createPackingList: (...args: unknown[]) => createPackingList(...args),
 	clearGeneratedPagesForTrip: (...args: unknown[]) =>
 		clearGeneratedPagesForTrip(...args),
+	// Real (pure) implementation so order/args assertions stay meaningful.
+	mapLimit: async <T, R>(
+		items: T[],
+		_limit: number,
+		fn: (item: T, i: number) => Promise<R>,
+	): Promise<R[]> => {
+		const out: R[] = [];
+		for (let i = 0; i < items.length; i++) out.push(await fn(items[i], i));
+		return out;
+	},
 }));
 
 import { writeItinerary } from "../../src/surface/notionWrites.js";

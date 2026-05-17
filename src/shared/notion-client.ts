@@ -465,6 +465,35 @@ export async function createPackingList(
 	return created.id;
 }
 
+// --- Bounded concurrency ---------------------------------------------------
+
+/**
+ * Run `fn` over `items` with at most `limit` in flight, preserving result
+ * order. Notion's SDK already retries 429s with backoff, so a small fan-out
+ * (~4–5) is well within rate limits and far faster than sequential calls.
+ */
+export async function mapLimit<T, R>(
+	items: T[],
+	limit: number,
+	fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	async function worker(): Promise<void> {
+		for (;;) {
+			const i = next++;
+			if (i >= items.length) return;
+			results[i] = await fn(items[i], i);
+		}
+	}
+	const workers = Array.from(
+		{ length: Math.min(Math.max(1, limit), items.length || 1) },
+		() => worker(),
+	);
+	await Promise.all(workers);
+	return results;
+}
+
 // --- Idempotent replace ----------------------------------------------------
 
 async function trashRelatedPages(
@@ -473,7 +502,9 @@ async function trashRelatedPages(
 ): Promise<number> {
 	if (!schema?.tripRelationProp) return 0;
 	const notion = getNotionClient();
-	let trashed = 0;
+
+	// Collect all matching page ids (paginated), then trash concurrently.
+	const ids: string[] = [];
 	let cursor: string | undefined;
 	do {
 		const res = (await notion.dataSources.query({
@@ -485,21 +516,23 @@ async function trashRelatedPages(
 				relation: { contains: tripId },
 			} as never,
 		})) as { results: Array<{ id: string }>; has_more: boolean; next_cursor: string | null };
-
-		for (const page of res.results) {
-			try {
-				await notion.pages.update({ page_id: page.id, in_trash: true } as never);
-				trashed++;
-			} catch (err) {
-				console.warn(
-					`trashRelatedPages: could not trash ${page.id}:`,
-					err instanceof Error ? err.message : String(err),
-				);
-			}
-		}
+		ids.push(...res.results.map((p) => p.id));
 		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
 	} while (cursor);
-	return trashed;
+
+	const outcomes = await mapLimit(ids, 5, async (id) => {
+		try {
+			await notion.pages.update({ page_id: id, in_trash: true } as never);
+			return true;
+		} catch (err) {
+			console.warn(
+				`trashRelatedPages: could not trash ${id}:`,
+				err instanceof Error ? err.message : String(err),
+			);
+			return false;
+		}
+	});
+	return outcomes.filter(Boolean).length;
 }
 
 /**
