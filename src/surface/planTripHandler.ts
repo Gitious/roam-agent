@@ -9,7 +9,7 @@
 
 import type { WebhookEvent } from "@notionhq/workers";
 import { parseTripPageId } from "./parseButtonPayload.js";
-import { getTripById } from "../shared/notion-client.js";
+import { getTripById, writePetProfiles } from "../shared/notion-client.js";
 import { writeItinerary } from "./notionWrites.js";
 import { planTrip } from "../brain/planTrip.js";
 import type { TripBrief } from "../shared/types.js";
@@ -95,12 +95,27 @@ export async function handlePlanTripButton(events: WebhookEvent[]): Promise<void
 			}
 
 			const written = await writeItinerary(tripId, result);
+
+			// Populate Pet Profiles from the trip's pets (no-ops safely if
+			// the trip has no pets or no Pet Profiles relation exists).
+			let petProfileCount = 0;
+			try {
+				petProfileCount = (
+					await writePetProfiles(tripId, brief.pets ?? [])
+				).length;
+			} catch (err) {
+				console.warn(
+					`onPlanTripButton: pet profile write failed (continuing): ${
+						err instanceof Error ? err.message : String(err)
+					}`,
+				);
+			}
 			const tWrite = Date.now();
 
 			console.log(
 				`onPlanTripButton: trip ${tripId} done in ${tWrite - startedAt}ms ` +
 					`(fetch ${tBrief - startedAt}ms, plan ${tPlan - tBrief}ms, write ${tWrite - tPlan}ms) — ` +
-					`${written.dayPageIds.length} day pages, ${written.packingPageIds.length} packing pages`,
+					`${written.dayPageIds.length} day pages, ${written.packingPageIds.length} packing pages, ${petProfileCount} pet profiles`,
 			);
 		} catch (err) {
 			console.error(

@@ -146,10 +146,56 @@ export function normalizeBriefPets(brief: TripBrief): TripBrief {
 	return brief;
 }
 
+/** Inclusive trip length in days from start/end date; 0 if unparseable. */
+function tripDays(brief: TripBrief): number {
+	const s = Date.parse(brief.startDate);
+	const e = Date.parse(brief.endDate);
+	if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return 0;
+	return Math.floor((e - s) / 86_400_000) + 1;
+}
+
+/**
+ * Inject an explicit destination-first routing policy into the brief so
+ * planTrip stops padding the itinerary with a full day at every
+ * intermediate town. The traveler's real goal is to REACH the final
+ * destination; in-between places should be brief en-route stops unless an
+ * overnight is genuinely warranted. (The durable fix belongs in Pod A's
+ * planTrip system prompt — this brief-level nudge is the Pod B-scoped
+ * interim, mirroring enrichBriefDestinations / normalizeBriefPets.)
+ */
+export function withRoutingPolicy(brief: TripBrief): TripBrief {
+	const dests = (brief.destinations ?? [])
+		.map((d) => d.name)
+		.filter(Boolean) as string[];
+	if (dests.length === 0) return brief;
+
+	const finalDest = dests[dests.length - 1];
+	const days = tripDays(brief);
+	const policy =
+		`ROUTING POLICY (follow strictly): The traveler's real destination(s) are: ${dests.join(" → ")}. ` +
+		`The primary goal is to GET TO ${finalDest} efficiently — not to tour intermediate towns. ` +
+		`Treat any location NOT in that destination list as a brief en-route stop only ` +
+		`(scenic viewpoint, meal, coffee, leg-stretch / pet break) — never an overnight day-anchor. ` +
+		`Do NOT pad the itinerary by giving a full day to each intermediate place. ` +
+		`Schedule an overnight between destinations ONLY if one day's drive would exceed ~8 hours, ` +
+		`or if an intermediate place is genuinely exceptional and worth a deliberate stay (state why). ` +
+		`Otherwise reach ${finalDest} as directly as the drive allows, then spend the remaining ` +
+		`${days > 0 ? `${days} ` : ""}day(s) on activities and sightseeing at or around ${finalDest}.`;
+
+	const existing = brief.notes?.trim();
+	brief.notes = existing ? `${existing}\n\n${policy}` : policy;
+	console.log(
+		`withRoutingPolicy: injected destination-first policy (final="${finalDest}", days=${days})`,
+	);
+	return brief;
+}
+
 export async function getTripById(pageId: string): Promise<TripBrief> {
 	const notion = getNotionClient();
 	const page = await notion.pages.retrieve({ page_id: pageId });
-	return normalizeBriefPets(enrichBriefDestinations(parseTripPage(page)));
+	return withRoutingPolicy(
+		normalizeBriefPets(enrichBriefDestinations(parseTripPage(page))),
+	);
 }
 
 // --- Schema discovery ------------------------------------------------------
@@ -167,6 +213,7 @@ interface TargetSchema {
 interface ResolvedTargets {
 	itineraryDays?: TargetSchema;
 	packingLists?: TargetSchema;
+	petProfiles?: TargetSchema;
 }
 
 const targetsCache = new Map<string, ResolvedTargets>();
@@ -237,6 +284,7 @@ async function resolveTargets(tripPageId: string): Promise<{
 
 	let itineraryDsId = process.env.NOTION_ITINERARY_DAYS_DS;
 	let packingDsId = process.env.NOTION_PACKING_LISTS_DS;
+	let petProfilesDsId = process.env.NOTION_PET_PROFILES_DS;
 
 	for (const [name, cfg] of Object.entries(props)) {
 		if (cfg.type !== "relation") continue;
@@ -250,6 +298,8 @@ async function resolveTargets(tripPageId: string): Promise<{
 			(lower.includes("packing") || lower.includes("pack list"))
 		) {
 			packingDsId = rel.data_source_id;
+		} else if (!petProfilesDsId && lower.includes("pet")) {
+			petProfilesDsId = rel.data_source_id;
 		}
 	}
 
@@ -259,6 +309,12 @@ async function resolveTargets(tripPageId: string): Promise<{
 	}
 	if (packingDsId) {
 		targets.packingLists = await retrieveSchema(packingDsId, tripsDataSourceId);
+	}
+	if (petProfilesDsId) {
+		targets.petProfiles = await retrieveSchema(
+			petProfilesDsId,
+			tripsDataSourceId,
+		);
 	}
 
 	targetsCache.set(tripsDataSourceId, targets);
@@ -651,6 +707,103 @@ export async function createPackingList(
 	});
 }
 
+// --- Pet Profiles ----------------------------------------------------------
+
+function petSummary(pet: PetProfile): string {
+	const bits = [
+		pet.breed,
+		pet.weightLb ? `${pet.weightLb} lb` : "",
+		pet.ageYears != null ? `${pet.ageYears} yr` : "",
+		pet.diet ? `diet: ${pet.diet}` : "",
+	].filter(Boolean);
+	return `${pet.species}${bits.length ? ` — ${bits.join(", ")}` : ""}`;
+}
+
+/**
+ * Create one Pet Profile page for a trip's pet, linked back to the Trip.
+ * Schema-adaptive (maps by property name/type like the other writers).
+ * Requires a Trips → Pet Profiles relation; if absent, callers skip.
+ */
+export async function createPetProfile(
+	tripId: string,
+	pet: PetProfile,
+): Promise<string> {
+	const { targets } = await resolveTargets(tripId);
+	const schema = targets.petProfiles;
+	if (!schema) {
+		throw new Error(
+			"Could not resolve the Pet Profiles data source. Add a Trips → Pet " +
+				"Profiles relation (or set NOTION_PET_PROFILES_DS).",
+		);
+	}
+
+	const props: Json = {
+		[schema.titleProp]: { title: [rt(pet.name || "Pet")] },
+	};
+	if (schema.tripRelationProp) {
+		props[schema.tripRelationProp] = { relation: [{ id: tripId }] };
+	}
+	// Species: prefer a select, else rich_text.
+	const speciesSelect = pick(schema, "select", ["species", "type", "kind"]);
+	if (speciesSelect) {
+		setIf(props, schema, speciesSelect, {
+			__type: "select",
+			select: { name: pet.species },
+		});
+	} else {
+		setText(props, schema, ["species", "type", "kind"], pet.species);
+	}
+	setText(props, schema, ["breed"], pet.breed ?? "");
+	setText(props, schema, ["diet", "food"], pet.diet ?? "");
+	if (pet.vetContact) setText(props, schema, ["vet"], pet.vetContact);
+	if (pet.medications?.length) {
+		setText(props, schema, ["medication", "meds"], pet.medications.join(", "));
+	}
+	if (typeof pet.weightLb === "number" && pet.weightLb > 0) {
+		setNumber(props, schema, ["weight", "lb"], pet.weightLb);
+	}
+	if (typeof pet.ageYears === "number") {
+		setNumber(props, schema, ["age", "year"], pet.ageYears);
+	}
+
+	return createPageWithChildren({
+		dataSourceId: schema.dataSourceId,
+		properties: props,
+		children: [
+			{
+				object: "block",
+				type: "paragraph",
+				paragraph: { rich_text: [rt(petSummary(pet))] },
+			},
+		],
+	});
+}
+
+/**
+ * Create Pet Profile pages for all of a trip's pets (parallel, bounded).
+ * Gracefully no-ops (logs) when there are no pets or no Pet Profiles
+ * relation is configured, so the demo never breaks on this.
+ */
+export async function writePetProfiles(
+	tripId: string,
+	pets: PetProfile[],
+): Promise<string[]> {
+	if (!pets || pets.length === 0) return [];
+	const { targets } = await resolveTargets(tripId);
+	if (!targets.petProfiles) {
+		console.warn(
+			`writePetProfiles: no Pet Profiles relation on Trips — skipping ${pets.length} pet(s) for trip ${tripId}. ` +
+				"Add a Trips → Pet Profiles relation column (or NOTION_PET_PROFILES_DS) to enable.",
+		);
+		return [];
+	}
+	const ids = await mapLimit(pets, 4, (pet) => createPetProfile(tripId, pet));
+	console.log(
+		`writePetProfiles: created ${ids.length} pet profile page(s) for trip ${tripId}`,
+	);
+	return ids;
+}
+
 // --- Bounded concurrency ---------------------------------------------------
 
 /**
@@ -728,12 +881,13 @@ async function trashRelatedPages(
  */
 export async function clearGeneratedPagesForTrip(tripId: string): Promise<void> {
 	const { targets } = await resolveTargets(tripId);
-	const [days, packing] = await Promise.all([
+	const [days, packing, petProfiles] = await Promise.all([
 		trashRelatedPages(targets.itineraryDays, tripId),
 		trashRelatedPages(targets.packingLists, tripId),
+		trashRelatedPages(targets.petProfiles, tripId),
 	]);
 	console.log(
-		`clearGeneratedPagesForTrip: trashed ${days} itinerary + ${packing} packing pages for trip ${tripId}`,
+		`clearGeneratedPagesForTrip: trashed ${days} itinerary + ${packing} packing + ${petProfiles} pet-profile pages for trip ${tripId}`,
 	);
 }
 

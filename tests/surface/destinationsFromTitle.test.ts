@@ -3,6 +3,7 @@ import {
 	destinationsFromTitle,
 	enrichBriefDestinations,
 	normalizeBriefPets,
+	withRoutingPolicy,
 } from "../../src/shared/notion-client.js";
 import type { TripBrief } from "../../src/shared/types.js";
 
@@ -128,5 +129,38 @@ describe("normalizeBriefPets", () => {
 		];
 		// no real-named pet survives → keep original rather than empty it
 		expect(normalizeBriefPets(brief({ pets })).pets).toHaveLength(2);
+	});
+});
+
+describe("withRoutingPolicy", () => {
+	it("injects a destination-first policy naming the final destination", () => {
+		const b = withRoutingPolicy(
+			brief({
+				title: "SF to Yosemite",
+				startDate: "2026-05-21",
+				endDate: "2026-05-23",
+				destinations: [{ name: "Yosemite", lat: 0, lng: 0 }],
+			}),
+		);
+		expect(b.notes).toMatch(/ROUTING POLICY/);
+		expect(b.notes).toMatch(/Yosemite/);
+		expect(b.notes).toMatch(/3 day/); // 05-21..05-23 inclusive
+		expect(b.notes).toMatch(/never an overnight day-anchor/);
+	});
+
+	it("preserves any existing user notes", () => {
+		const b = withRoutingPolicy(
+			brief({
+				notes: "Avoid toll roads.",
+				destinations: [{ name: "Reno", lat: 0, lng: 0 }],
+			}),
+		);
+		expect(b.notes?.startsWith("Avoid toll roads.")).toBe(true);
+		expect(b.notes).toMatch(/ROUTING POLICY/);
+	});
+
+	it("is a no-op when there are no destinations", () => {
+		const b = withRoutingPolicy(brief({ destinations: [] }));
+		expect(b.notes).toBeUndefined();
 	});
 });
