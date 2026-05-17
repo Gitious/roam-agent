@@ -2,7 +2,7 @@ import { j } from "@notionhq/workers/schema-builder";
 import type { CapabilityContext } from "@notionhq/workers";
 import type { Dietary } from "../shared/types.js";
 import { restaurantsFor } from "../brain/restaurantsFor.js";
-import { toJson } from "./_jsonValue.js";
+import { safeCall } from "./_safeCall.js";
 
 const DIETARY_VALUES: readonly Dietary[] = [
 	"vegetarian",
@@ -43,11 +43,12 @@ export const restaurantsForTool = {
 				"Dietary restrictions: vegetarian, vegan, gluten_free, halal, kosher, dairy_free.",
 			),
 	}),
-	execute: async (input: RestaurantsForInput, _ctx: CapabilityContext) => {
-		const picks = await restaurantsFor({
-			location: input.location,
-			dietary: normalizeDietary(input.dietary),
-		});
-		return toJson({ picks });
-	},
+	execute: async (input: RestaurantsForInput, _ctx: CapabilityContext) =>
+		safeCall("restaurantsForTool", async () => {
+			const picks = await restaurantsFor({
+				location: input.location,
+				dietary: normalizeDietary(input.dietary),
+			});
+			return { picks };
+		}),
 } as const;
