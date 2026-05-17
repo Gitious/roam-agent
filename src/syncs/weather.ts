@@ -17,19 +17,14 @@ import {
 	findItineraryDayPage,
 	readDayFromPage,
 	applyRerouteToDayPage,
-	listPlacesAlternatives,
 } from "../shared/notion-client.js";
 import { rerouteForCondition } from "../brain/rerouteForCondition.js";
 import { FALLBACK_PLACES } from "../surface/fallbackPlaces.js";
 import { geocode, pointKey, type LatLng } from "./geocode.js";
 
-function requiredEnv(name: string): string {
-	const value = process.env[name];
-	if (!value) {
-		throw new Error(`${name} is required for syncs.`);
-	}
-	return value;
-}
+const TRIPS_DS =
+	process.env.TRIPS_DATA_SOURCE_ID ??
+	"6f6defae-325d-4406-b932-58990e948161"; // Trips data source (from real button capture)
 
 interface ForecastReading {
 	tripId: string;
@@ -150,64 +145,48 @@ interface TripPoint {
 	dayNumber: number;
 }
 
-interface TripsPage {
-	points: TripPoint[];
-	hasMore: boolean;
-	nextCursor: string | null;
-}
-
 /** Read Trips, resolve each origin/destination name to coordinates. */
-async function collectTripPoints(cursor: string | undefined): Promise<TripsPage> {
+async function collectTripPoints(): Promise<TripPoint[]> {
 	const notion = getNotionClient();
 	const out: TripPoint[] = [];
-	const res = (await notion.dataSources.query({
-		data_source_id: requiredEnv("TRIPS_DATA_SOURCE_ID"),
-		start_cursor: cursor,
-		page_size: 25,
-	})) as { results: unknown[]; has_more: boolean; next_cursor: string | null };
+	let cursor: string | undefined;
+	do {
+		const res = (await notion.dataSources.query({
+			data_source_id: TRIPS_DS,
+			start_cursor: cursor,
+			page_size: 100,
+		})) as { results: unknown[]; has_more: boolean; next_cursor: string | null };
 
-	for (const page of res.results) {
-		let brief;
-		try {
-			brief = parseTripPage(page);
-		} catch {
-			continue;
-		}
-		const names = [
-			brief.origin?.name,
-			...brief.destinations.map((d) => d.name),
-		].filter(Boolean) as string[];
-		names.forEach((name, idx) => {
-			const ll = geocode(name);
-			if (ll) {
-				out.push({
-					tripId: brief.id,
-					tripTitle: brief.title,
-					label: name,
-					point: ll,
-					// origin = day 1 start; destination i ≈ day i.
-					dayNumber: Math.max(1, idx),
-				});
-			} else {
-				console.warn(`weatherSync: no coordinates for "${name}" (trip ${brief.id})`);
+		for (const page of res.results) {
+			let brief;
+			try {
+				brief = parseTripPage(page);
+			} catch {
+				continue;
 			}
-		});
-	}
-
-	return {
-		points: out,
-		hasMore: res.has_more,
-		nextCursor: res.next_cursor,
-	};
-}
-
-function sameAlert(a: WeatherAlert, b: WeatherAlert): boolean {
-	return (
-		a.source === b.source &&
-		a.event === b.event &&
-		a.startsAt === b.startsAt &&
-		a.affectedArea === b.affectedArea
-	);
+			const names = [
+				brief.origin?.name,
+				...brief.destinations.map((d) => d.name),
+			].filter(Boolean) as string[];
+			names.forEach((name, idx) => {
+				const ll = geocode(name);
+				if (ll) {
+					out.push({
+						tripId: brief.id,
+						tripTitle: brief.title,
+						label: name,
+						point: ll,
+						// origin = day 1 start; destination i ≈ day i.
+						dayNumber: Math.max(1, idx),
+					});
+				} else {
+					console.warn(`weatherSync: no coordinates for "${name}" (trip ${brief.id})`);
+				}
+			});
+		}
+		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
+	} while (cursor);
+	return out;
 }
 
 async function maybeReroute(
@@ -219,18 +198,7 @@ async function maybeReroute(
 		if (!pageId) return;
 		const day = await readDayFromPage(pageId);
 		if (!day) return;
-		if ((day.weatherAlerts ?? []).some((existing) => sameAlert(existing, alert))) {
-			return;
-		}
-		const alternatives = await listPlacesAlternatives(
-			tp.tripId,
-			alert.affectedArea,
-		);
-		const reroute = await rerouteForCondition(
-			day,
-			alert,
-			alternatives.length > 0 ? alternatives : FALLBACK_PLACES,
-		);
+		const reroute = await rerouteForCondition(day, alert, FALLBACK_PLACES);
 		await applyRerouteToDayPage(pageId, reroute, alert);
 		console.log(
 			`weatherSync: auto-rerouted trip ${tp.tripId} day ${tp.dayNumber} due to ${alert.event}`,
@@ -286,21 +254,21 @@ export function registerWeatherSync(worker: Worker): void {
 		database: weatherDb,
 		mode: "replace",
 		schedule: "15m",
-		execute: async (state: { cursor?: string } | undefined) => {
+		execute: async () => {
 			const changes: SyncChangeUpsert<
 				"Forecast Key",
 				(typeof weatherDb)["config"]["schema"]["properties"]
 			>[] = [];
 
-			let tripsPage: TripsPage;
+			let points: TripPoint[];
 			try {
-				tripsPage = await collectTripPoints(state?.cursor);
+				points = await collectTripPoints();
 			} catch (err) {
 				console.error(
 					"weatherSync: could not read Trips DB:",
 					err instanceof Error ? err.message : String(err),
 				);
-				throw err;
+				return { changes: [], hasMore: false };
 			}
 
 			// Dedupe identical coordinates across trips for polling efficiency,
@@ -311,7 +279,7 @@ export function registerWeatherSync(worker: Worker): void {
 				{ ow: Awaited<ReturnType<typeof pollOpenWeather>>; nws: Awaited<ReturnType<typeof pollNws>> }
 			>();
 
-			for (const tp of tripsPage.points) {
+			for (const tp of points) {
 				const k = pointKey(tp.point);
 				let polled = cache.get(k);
 				if (!polled) {
@@ -379,13 +347,7 @@ export function registerWeatherSync(worker: Worker): void {
 				}
 			}
 
-			return {
-				changes,
-				hasMore: tripsPage.hasMore,
-				nextState: tripsPage.hasMore
-					? { cursor: tripsPage.nextCursor ?? undefined }
-					: undefined,
-			};
+			return { changes, hasMore: false };
 		},
 	});
 }
