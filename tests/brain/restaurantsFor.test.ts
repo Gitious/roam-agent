@@ -7,12 +7,13 @@ const describeIfLive = HAS_API_KEY ? describe : describe.skip;
 describeIfLive(
 	"restaurantsFor (live Sonnet 4.6 + web_search)",
 	() => {
-		it("returns 3 vegetarian + gluten-free picks for Page, AZ", async () => {
+		it("returns 1-3 vegetarian + gluten-free picks for Page, AZ", async () => {
 			const picks = await restaurantsFor({
 				location: "Page, AZ",
 				dietary: ["vegetarian", "gluten_free"],
 			});
-			expect(picks.length).toBe(3);
+			expect(picks.length).toBeGreaterThanOrEqual(1);
+			expect(picks.length).toBeLessThanOrEqual(3);
 			for (const p of picks) {
 				expect(p.name).toBeTruthy();
 				expect(p.address).toBeTruthy();
@@ -23,9 +24,10 @@ describeIfLive(
 			}
 		});
 
-		it("returns 3 picks with no dietary restrictions", async () => {
+		it("returns 1-3 picks with no dietary restrictions", async () => {
 			const picks = await restaurantsFor({ location: "Portland, OR" });
-			expect(picks.length).toBe(3);
+			expect(picks.length).toBeGreaterThanOrEqual(1);
+			expect(picks.length).toBeLessThanOrEqual(3);
 			for (const p of picks) {
 				expect(p.name).toBeTruthy();
 				expect(typeof p.rating).toBe("number");

@@ -6,6 +6,7 @@ import type {
 	TextBlock,
 } from "@anthropic-ai/sdk/resources/messages";
 import { logRetry, logWarn } from "./logger.js";
+import { validateJsonSchema } from "./validateJson.js";
 
 export const SONNET_MODEL = "claude-sonnet-4-6";
 export const SONNET_FALLBACK_MODEL = "claude-sonnet-4-5";
@@ -64,28 +65,59 @@ function extractText(message: Message): string {
 		.join("");
 }
 
+function extractBalancedJson(text: string): string | null {
+	let start = -1;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (c === "{" || c === "[") {
+			start = i;
+			break;
+		}
+	}
+	if (start === -1) return null;
+
+	const stack: string[] = [];
+	let inString = false;
+	let escape = false;
+
+	for (let i = start; i < text.length; i++) {
+		const c = text[i];
+		if (escape) {
+			escape = false;
+			continue;
+		}
+		if (inString) {
+			if (c === "\\") escape = true;
+			else if (c === '"') inString = false;
+			continue;
+		}
+		if (c === '"') {
+			inString = true;
+		} else if (c === "{") {
+			stack.push("}");
+		} else if (c === "[") {
+			stack.push("]");
+		} else if (c === "}" || c === "]") {
+			const expected = stack.pop();
+			if (expected !== c) return null;
+			if (stack.length === 0) return text.slice(start, i + 1);
+		}
+	}
+	return null;
+}
+
 function safeJsonParse<T>(text: string): T {
 	const trimmed = text.trim();
 	try {
 		return JSON.parse(trimmed) as T;
 	} catch {
-		const firstBrace = trimmed.indexOf("{");
-		const firstBracket = trimmed.indexOf("[");
-		const start =
-			firstBrace === -1
-				? firstBracket
-				: firstBracket === -1
-					? firstBrace
-					: Math.min(firstBrace, firstBracket);
-		const lastBrace = trimmed.lastIndexOf("}");
-		const lastBracket = trimmed.lastIndexOf("]");
-		const end = Math.max(lastBrace, lastBracket);
-		if (start === -1 || end === -1 || end <= start) {
+		const balanced = extractBalancedJson(trimmed);
+		if (!balanced) {
 			throw new Error(
-				`Failed to parse JSON from model output:\n${trimmed.slice(0, 500)}`,
+				`Failed to parse JSON from model output (no balanced JSON):\n${trimmed.slice(0, 500)}`,
 			);
 		}
-		return JSON.parse(trimmed.slice(start, end + 1)) as T;
+		return JSON.parse(balanced) as T;
 	}
 }
 
@@ -111,6 +143,39 @@ function resolveModel(requested: string): string {
 	const override = process.env.ROAM_MODEL_OVERRIDE;
 	if (override && override.length > 0) return override;
 	return requested;
+}
+
+function isTransientStatus(err: unknown): number | null {
+	const e = err as { status?: number };
+	if (typeof e?.status === "number") {
+		if (e.status === 429 || e.status === 529 || (e.status >= 500 && e.status < 600)) {
+			return e.status;
+		}
+	}
+	return null;
+}
+
+const MAX_TRANSIENT_RETRIES = 4;
+
+async function createWithTransientRetry(
+	client: ReturnType<typeof getAnthropicClient>,
+	params: Parameters<Anthropic["messages"]["create"]>[0],
+	fnName: string,
+): Promise<Message> {
+	let lastErr: unknown = null;
+	for (let i = 1; i <= MAX_TRANSIENT_RETRIES; i++) {
+		try {
+			return (await client.messages.create(params)) as Message;
+		} catch (err) {
+			const status = isTransientStatus(err);
+			if (status === null || i === MAX_TRANSIENT_RETRIES) throw err;
+			const backoffMs = Math.min(8000, 500 * 2 ** (i - 1)) + Math.floor(Math.random() * 250);
+			logRetry(fnName, i, `Anthropic ${status}; backing off ${backoffMs}ms`);
+			await new Promise((r) => setTimeout(r, backoffMs));
+			lastErr = err;
+		}
+	}
+	throw lastErr;
 }
 
 export async function structuredCall<T>(
@@ -149,10 +214,11 @@ export async function structuredCallWithUsage<T>(
 		let response: Message;
 		let modelUsed = primary;
 		try {
-			response = await client.messages.create({
-				model: primary,
-				...baseParams,
-			});
+			response = await createWithTransientRetry(
+				client,
+				{ model: primary, ...baseParams },
+				fnName,
+			);
 		} catch (err) {
 			if (!fallback) throw err;
 			logWarn(fnName, "primary model failed, falling back", {
@@ -162,10 +228,11 @@ export async function structuredCallWithUsage<T>(
 			});
 			usedFallbackModel = true;
 			modelUsed = fallback;
-			response = await client.messages.create({
-				model: fallback,
-				...baseParams,
-			});
+			response = await createWithTransientRetry(
+				client,
+				{ model: fallback, ...baseParams },
+				fnName,
+			);
 		}
 
 		const text = extractText(response);
@@ -180,7 +247,12 @@ export async function structuredCallWithUsage<T>(
 			throw lastError;
 		}
 		try {
-			const value = safeJsonParse<T>(text);
+			const parsed = safeJsonParse<unknown>(text);
+			const value = validateJsonSchema<T>(
+				`${fnName} model output`,
+				opts.schema,
+				parsed,
+			);
 			return {
 				value,
 				model: modelUsed,

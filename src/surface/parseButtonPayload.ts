@@ -104,15 +104,25 @@ export function parseTripPageId(body: unknown): string | null {
 
 	const data = isRecord(body.data) ? body.data : undefined;
 	const page = isRecord(body.page) ? body.page : undefined;
+	const entity = isRecord(body.entity) ? body.entity : undefined;
+	const dataEntity =
+		data && isRecord(data.entity)
+			? (data.entity as Record<string, unknown>)
+			: undefined;
 	const dataPage =
 		data && isRecord(data.page) ? (data.page as Record<string, unknown>) : undefined;
+	const bodyObject = typeof body.object === "string" ? body.object : "";
+	const dataObject = typeof data?.object === "string" ? data.object : "";
+	const entityObject = typeof entity?.object === "string" ? entity.object : "";
 
 	// Ordered fallbacks, most-specific real shape first.
 	const candidates: unknown[] = [
-		data?.id, // real captured shape: body.data.id
-		body.id, // flat: body.id
+		dataObject === "page" ? data?.id : undefined, // real captured shape: body.data.id
+		entityObject === "page" ? entity?.id : undefined,
+		dataEntity?.id,
 		page?.id, // body.page.id
 		dataPage?.id, // body.data.page.id
+		bodyObject === "page" ? body.id : undefined, // flat PageObjectResponse-like body
 		body.pageId,
 		body.page_id,
 		data?.pageId,
