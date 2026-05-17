@@ -12,6 +12,37 @@ import { parseTripPageId } from "./parseButtonPayload.js";
 import { getTripById } from "../shared/notion-client.js";
 import { writeItinerary } from "./notionWrites.js";
 import { planTrip } from "../brain/planTrip.js";
+import type { TripBrief } from "../shared/types.js";
+
+/** Anthropic capacity / transient server errors worth one automatic retry. */
+function isTransient(err: unknown): boolean {
+	const msg = err instanceof Error ? err.message : String(err);
+	return /\b(429|500|502|503|529)\b|overloaded|rate.?limit|timeout|ETIMEDOUT|ECONNRESET/i.test(
+		msg,
+	);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Run planTrip with one automatic retry on transient/overloaded errors
+ * (Anthropic 529 etc.), so a momentary capacity blip doesn't fail the
+ * Plan Trip click during a demo.
+ */
+async function planTripWithRetry(brief: TripBrief, tripId: string) {
+	try {
+		return await planTrip(brief);
+	} catch (err) {
+		if (!isTransient(err)) throw err;
+		console.warn(
+			`onPlanTripButton: planTrip transient error for ${tripId} (${
+				err instanceof Error ? err.message : String(err)
+			}); retrying once in 4s…`,
+		);
+		await sleep(4000);
+		return await planTrip(brief);
+	}
+}
 
 export async function handlePlanTripButton(events: WebhookEvent[]): Promise<void> {
 	for (const event of events) {
@@ -31,7 +62,7 @@ export async function handlePlanTripButton(events: WebhookEvent[]): Promise<void
 			const brief = await getTripById(tripId);
 			const tBrief = Date.now();
 
-			const result = await planTrip(brief);
+			const result = await planTripWithRetry(brief, tripId);
 			const tPlan = Date.now();
 
 			const written = await writeItinerary(tripId, result);

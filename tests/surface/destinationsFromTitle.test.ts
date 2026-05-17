@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
 	destinationsFromTitle,
 	enrichBriefDestinations,
+	normalizeBriefPets,
 } from "../../src/shared/notion-client.js";
 import type { TripBrief } from "../../src/shared/types.js";
 
@@ -85,5 +86,47 @@ describe("enrichBriefDestinations", () => {
 	it("leaves destinations empty when the title is unparseable", () => {
 		const b = enrichBriefDestinations(brief({ title: "Road Trip" }));
 		expect(b.destinations).toEqual([]);
+	});
+});
+
+describe("normalizeBriefPets", () => {
+	it("collapses comma-fragmented pets and folds weight/age into the real pet", () => {
+		const b = normalizeBriefPets(
+			brief({
+				pets: [
+					{ name: "Buddy - Golden Retriever", species: "dog", weightLb: 0 },
+					{ name: "40lb", species: "dog", weightLb: 0 },
+					{ name: "4yo", species: "dog", weightLb: 0 },
+				],
+			}),
+		);
+		expect(b.pets).toHaveLength(1);
+		expect(b.pets[0].name).toBe("Buddy - Golden Retriever");
+		expect(b.pets[0].weightLb).toBe(40);
+		expect(b.pets[0].ageYears).toBe(4);
+	});
+
+	it("is a no-op for a single well-formed pet", () => {
+		const pets = [
+			{ name: "Buddy", species: "dog" as const, weightLb: 40, ageYears: 4 },
+		];
+		expect(normalizeBriefPets(brief({ pets })).pets).toBe(pets);
+	});
+
+	it("keeps genuine multi-pet lists intact (no fragments)", () => {
+		const pets = [
+			{ name: "Buddy", species: "dog" as const, weightLb: 40 },
+			{ name: "Luna", species: "cat" as const, weightLb: 9 },
+		];
+		expect(normalizeBriefPets(brief({ pets })).pets).toHaveLength(2);
+	});
+
+	it("degrades safely when every entry looks like a fragment", () => {
+		const pets = [
+			{ name: "40lb", species: "dog" as const, weightLb: 0 },
+			{ name: "4yo", species: "dog" as const, weightLb: 0 },
+		];
+		// no real-named pet survives → keep original rather than empty it
+		expect(normalizeBriefPets(brief({ pets })).pets).toHaveLength(2);
 	});
 });
