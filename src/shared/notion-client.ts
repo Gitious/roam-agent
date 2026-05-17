@@ -24,6 +24,7 @@ import type {
 	GeoPoint,
 	ItineraryDay,
 	PackingList,
+	PetProfile,
 	RestaurantPick,
 	TripBrief,
 } from "./types.js";
@@ -101,10 +102,54 @@ export function enrichBriefDestinations(brief: TripBrief): TripBrief {
 	return brief;
 }
 
+const WEIGHT_FRAGMENT = /^\s*\d+(?:\.\d+)?\s*(lbs?|kg|pounds?)\s*$/i;
+const AGE_FRAGMENT =
+	/^\s*\d+(?:\.\d+)?\s*(yo|y\/o|yrs?|years?|months?|mos?)\s*(old)?\s*$/i;
+
+/**
+ * Repair pets that a comma-splitting parser fragmented, e.g. the Trips
+ * "Pets" text `Buddy - Golden Retriever, 40lb, 4yo` becoming three "pets"
+ * (`Buddy - Golden Retriever`, `40lb`, `4yo`). Drops attribute-only
+ * fragments and folds weight/age back into the real pet. Conservative:
+ * if no real-named pet survives, the original list is kept unchanged.
+ */
+export function normalizeBriefPets(brief: TripBrief): TripBrief {
+	const pets = brief.pets ?? [];
+	if (pets.length < 2) return brief;
+
+	const real: PetProfile[] = [];
+	const fragments: string[] = [];
+	for (const p of pets) {
+		const n = (p.name ?? "").trim();
+		if (WEIGHT_FRAGMENT.test(n) || AGE_FRAGMENT.test(n) || /^\d+$/.test(n)) {
+			fragments.push(n);
+		} else {
+			real.push(p);
+		}
+	}
+	if (real.length === 0 || fragments.length === 0) return brief; // nothing to repair
+
+	const first = real[0];
+	for (const f of fragments) {
+		if (WEIGHT_FRAGMENT.test(f)) {
+			const w = parseFloat(f);
+			if (Number.isFinite(w) && !first.weightLb) first.weightLb = w;
+		} else if (AGE_FRAGMENT.test(f)) {
+			const a = parseFloat(f);
+			if (Number.isFinite(a) && first.ageYears == null) first.ageYears = a;
+		}
+	}
+	console.log(
+		`normalizeBriefPets: collapsed ${pets.length} parsed pet(s) → ${real.length} (dropped fragments: ${fragments.join(", ")})`,
+	);
+	brief.pets = real;
+	return brief;
+}
+
 export async function getTripById(pageId: string): Promise<TripBrief> {
 	const notion = getNotionClient();
 	const page = await notion.pages.retrieve({ page_id: pageId });
-	return enrichBriefDestinations(parseTripPage(page));
+	return normalizeBriefPets(enrichBriefDestinations(parseTripPage(page)));
 }
 
 // --- Schema discovery ------------------------------------------------------
@@ -355,20 +400,69 @@ function chunkRichText(text: string): Json[] {
 }
 
 /**
- * A collapsed JSON code block embedding the full ItineraryDay so the
- * weather-alert reroute path can round-trip the structured day without
- * scraping the human-readable bullets.
+ * The full ItineraryDay as JSON, wrapped in a **collapsed toggle** so it
+ * stays out of sight for human readers but is still machine-readable for
+ * the weather-alert reroute round-trip. (Notion toggles render collapsed
+ * by default.)
  */
 function dayJsonBlock(day: ItineraryDay): Json {
 	return {
 		object: "block",
-		type: "code",
-		code: {
-			language: "json",
-			caption: [rt(DAY_JSON_MARKER)],
-			rich_text: chunkRichText(JSON.stringify(day)),
+		type: "toggle",
+		toggle: {
+			rich_text: [rt("⚙︎ Auto-reroute data — do not edit")],
+			children: [
+				{
+					object: "block",
+					type: "code",
+					code: {
+						language: "json",
+						caption: [rt(DAY_JSON_MARKER)],
+						rich_text: chunkRichText(JSON.stringify(day)),
+					},
+				},
+			],
 		},
 	};
+}
+
+/**
+ * Find the structured-day code block whether it sits at the page top level
+ * (legacy pages) or nested inside the collapsed toggle (current). Returns
+ * the block id and its concatenated text, or null.
+ */
+async function findDayCodeBlock(
+	pageId: string,
+): Promise<{ id: string; text: string } | null> {
+	const isMarked = (b: Json): boolean => {
+		if ((b as { type?: string }).type !== "code") return false;
+		const cap = (
+			((b as { code?: { caption?: Array<{ plain_text?: string }> } }).code
+				?.caption ?? []) as Array<{ plain_text?: string }>
+		)
+			.map((c) => c.plain_text ?? "")
+			.join("");
+		return cap.includes(DAY_JSON_MARKER);
+	};
+	const extract = (b: Json): { id: string; text: string } => ({
+		id: (b as { id: string }).id,
+		text: (
+			((b as { code?: { rich_text?: Array<{ plain_text?: string }> } }).code
+				?.rich_text ?? []) as Array<{ plain_text?: string }>
+		)
+			.map((r) => r.plain_text ?? "")
+			.join(""),
+	});
+
+	const top = await listAllChildren(pageId);
+	for (const b of top) if (isMarked(b)) return extract(b);
+	for (const b of top) {
+		if ((b as { type?: string }).type === "toggle") {
+			const kids = await listAllChildren((b as { id: string }).id);
+			for (const k of kids) if (isMarked(k)) return extract(k);
+		}
+	}
+	return null;
 }
 
 function blockPlainText(block: Json): string {
@@ -714,22 +808,13 @@ export async function findItineraryDayPage(
 
 /** Read the structured ItineraryDay back out of a day page's embedded JSON block. */
 export async function readDayFromPage(pageId: string): Promise<ItineraryDay | null> {
-	const children = await listAllChildren(pageId);
-	for (const block of children) {
-		if (block.type !== "code") continue;
-		const code = block.code as
-			| { caption?: Array<{ plain_text?: string }>; rich_text?: Array<{ plain_text?: string }> }
-			| undefined;
-		const caption = (code?.caption ?? []).map((c) => c.plain_text ?? "").join("");
-		if (!caption.includes(DAY_JSON_MARKER)) continue;
-		const json = (code?.rich_text ?? []).map((r) => r.plain_text ?? "").join("");
-		try {
-			return JSON.parse(json) as ItineraryDay;
-		} catch {
-			return null;
-		}
+	const found = await findDayCodeBlock(pageId);
+	if (!found) return null;
+	try {
+		return JSON.parse(found.text) as ItineraryDay;
+	} catch {
+		return null;
 	}
-	return null;
 }
 
 function strikeSpan(content: string): Json {
@@ -817,13 +902,7 @@ export async function applyRerouteToDayPage(
 			stopMatches(s, matchedOldStop ?? reroute.oldStop) ? reroute.newStop : s,
 		);
 		day.weatherAlerts = [...(day.weatherAlerts ?? []), alert];
-		const codeBlock = children.find((b) => {
-			if (b.type !== "code") return false;
-			const cap = ((b.code as { caption?: Array<{ plain_text?: string }> })?.caption ?? [])
-				.map((c) => c.plain_text ?? "")
-				.join("");
-			return cap.includes(DAY_JSON_MARKER);
-		});
+		const codeBlock = await findDayCodeBlock(pageId);
 		if (codeBlock) {
 			await notion.blocks.update({
 				block_id: codeBlock.id,
