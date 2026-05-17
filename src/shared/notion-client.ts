@@ -212,6 +212,45 @@ function firstOfType(schema: TargetSchema, type: string): string | undefined {
 	return schema.byType[type]?.[0];
 }
 
+/** Caption marker that tags the machine-readable itinerary-day code block. */
+const DAY_JSON_MARKER = "roam-agent:itinerary-day-json";
+
+/** Notion caps a single rich_text segment at 2000 chars; chunk safely. */
+function chunkRichText(text: string): Json[] {
+	const out: Json[] = [];
+	for (let i = 0; i < text.length; i += 1900) {
+		out.push(rt(text.slice(i, i + 1900)));
+	}
+	return out.length ? out : [rt("")];
+}
+
+/**
+ * A collapsed JSON code block embedding the full ItineraryDay so the
+ * weather-alert reroute path can round-trip the structured day without
+ * scraping the human-readable bullets.
+ */
+function dayJsonBlock(day: ItineraryDay): Json {
+	return {
+		object: "block",
+		type: "code",
+		code: {
+			language: "json",
+			caption: [rt(DAY_JSON_MARKER)],
+			rich_text: chunkRichText(JSON.stringify(day)),
+		},
+	};
+}
+
+function blockPlainText(block: Json): string {
+	const body = block[block.type as string] as
+		| { rich_text?: Array<{ plain_text?: string; text?: { content?: string } }> }
+		| undefined;
+	const spans = body?.rich_text ?? [];
+	return spans
+		.map((s) => s.plain_text ?? s.text?.content ?? "")
+		.join("");
+}
+
 // --- Itinerary day write ---------------------------------------------------
 
 function dayTitle(day: ItineraryDay): string {
@@ -267,6 +306,7 @@ function dayBlocks(day: ItineraryDay, restaurants: RestaurantPick[]): Json[] {
 		type: "paragraph",
 		paragraph: { rich_text: [rt("🗺️ Open route in Google Maps", day.mapsUrl)] },
 	});
+	blocks.push(dayJsonBlock(day));
 	return blocks;
 }
 
@@ -381,4 +421,190 @@ export async function createPackingList(
 		children: packingBlocks(list) as never,
 	});
 	return created.id;
+}
+
+// --- Weather-alert reroute helpers ----------------------------------------
+
+import type { RerouteEvent, Stop, WeatherAlert } from "./types.js";
+
+type BlockList = { results: Array<Json & { id: string; type: string }> };
+
+async function listAllChildren(blockId: string): Promise<Array<Json & { id: string; type: string }>> {
+	const notion = getNotionClient();
+	const all: Array<Json & { id: string; type: string }> = [];
+	let cursor: string | undefined;
+	do {
+		const res = (await notion.blocks.children.list({
+			block_id: blockId,
+			start_cursor: cursor,
+			page_size: 100,
+		})) as unknown as BlockList & { has_more: boolean; next_cursor: string | null };
+		all.push(...res.results);
+		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
+	} while (cursor);
+	return all;
+}
+
+/**
+ * Find the Itinerary Day Notion page for a given trip + day number by
+ * querying the Itinerary Days data source on its back-relation to the Trip.
+ */
+export async function findItineraryDayPage(
+	tripId: string,
+	dayNumber: number,
+): Promise<string | null> {
+	const notion = getNotionClient();
+	const { targets } = await resolveTargets(tripId);
+	const schema = targets.itineraryDays;
+	if (!schema) return null;
+
+	const filter = schema.tripRelationProp
+		? { property: schema.tripRelationProp, relation: { contains: tripId } }
+		: undefined;
+
+	let cursor: string | undefined;
+	do {
+		const res = (await notion.dataSources.query({
+			data_source_id: schema.dataSourceId,
+			start_cursor: cursor,
+			page_size: 100,
+			...(filter ? { filter: filter as never } : {}),
+		})) as { results: Array<{ id: string; properties?: AnyProps }>; has_more: boolean; next_cursor: string | null };
+
+		for (const page of res.results) {
+			const props = page.properties ?? {};
+			const numName = firstOfType(schema, "number");
+			const num = numName
+				? (props[numName] as { number?: number } | undefined)?.number
+				: undefined;
+			if (num === dayNumber) return page.id;
+
+			const titleEntry = Object.values(props).find((p) => p.type === "title") as
+				| { title?: Array<{ plain_text?: string }> }
+				| undefined;
+			const titleText = (titleEntry?.title ?? [])
+				.map((t) => t.plain_text ?? "")
+				.join("");
+			if (new RegExp(`\\bDay\\s+${dayNumber}\\b`).test(titleText)) return page.id;
+		}
+		cursor = res.has_more ? res.next_cursor ?? undefined : undefined;
+	} while (cursor);
+	return null;
+}
+
+/** Read the structured ItineraryDay back out of a day page's embedded JSON block. */
+export async function readDayFromPage(pageId: string): Promise<ItineraryDay | null> {
+	const children = await listAllChildren(pageId);
+	for (const block of children) {
+		if (block.type !== "code") continue;
+		const code = block.code as
+			| { caption?: Array<{ plain_text?: string }>; rich_text?: Array<{ plain_text?: string }> }
+			| undefined;
+		const caption = (code?.caption ?? []).map((c) => c.plain_text ?? "").join("");
+		if (!caption.includes(DAY_JSON_MARKER)) continue;
+		const json = (code?.rich_text ?? []).map((r) => r.plain_text ?? "").join("");
+		try {
+			return JSON.parse(json) as ItineraryDay;
+		} catch {
+			return null;
+		}
+	}
+	return null;
+}
+
+function strikeSpan(content: string): Json {
+	return {
+		type: "text",
+		text: { content },
+		annotations: { strikethrough: true },
+	};
+}
+
+/**
+ * Apply a reroute to a day page: strike the old stop's bullet, append the
+ * new stop, refresh the embedded JSON, and add a timestamped annotation.
+ */
+export async function applyRerouteToDayPage(
+	pageId: string,
+	reroute: RerouteEvent,
+	alert: WeatherAlert,
+): Promise<void> {
+	const notion = getNotionClient();
+	const children = await listAllChildren(pageId);
+
+	// 1. Strike through the old stop's bullet.
+	const oldName = reroute.oldStop?.name ?? "";
+	if (oldName) {
+		const target = children.find(
+			(b) =>
+				b.type === "bulleted_list_item" &&
+				blockPlainText(b).toLowerCase().startsWith(oldName.toLowerCase()),
+		);
+		if (target) {
+			await notion.blocks.update({
+				block_id: target.id,
+				bulleted_list_item: {
+					rich_text: [strikeSpan(`${blockPlainText(target)}  (rerouted)`)],
+				},
+			} as never);
+		}
+	}
+
+	// 2. Refresh the embedded ItineraryDay JSON with the swapped stop.
+	const day = await readDayFromPage(pageId);
+	if (day) {
+		day.stops = day.stops.map((s: Stop) =>
+			s.name === reroute.oldStop?.name ? reroute.newStop : s,
+		);
+		day.weatherAlerts = [...(day.weatherAlerts ?? []), alert];
+		const codeBlock = children.find((b) => {
+			if (b.type !== "code") return false;
+			const cap = ((b.code as { caption?: Array<{ plain_text?: string }> })?.caption ?? [])
+				.map((c) => c.plain_text ?? "")
+				.join("");
+			return cap.includes(DAY_JSON_MARKER);
+		});
+		if (codeBlock) {
+			await notion.blocks.update({
+				block_id: codeBlock.id,
+				code: {
+					language: "json",
+					caption: [rt(DAY_JSON_MARKER)],
+					rich_text: chunkRichText(JSON.stringify(day)),
+				},
+			} as never);
+		}
+	}
+
+	// 3. Append the new stop + a timestamped reroute annotation.
+	const at = new Date(reroute.triggeredAt || Date.now());
+	const hhmm = `${String(at.getHours()).padStart(2, "0")}:${String(
+		at.getMinutes(),
+	).padStart(2, "0")}`;
+	await notion.blocks.children.append({
+		block_id: pageId,
+		children: [
+			{
+				object: "block",
+				type: "bulleted_list_item",
+				bulleted_list_item: {
+					rich_text: [
+						rt(
+							`${reroute.newStop?.name ?? "New stop"} (rerouted) — ${
+								reroute.newStop?.reason ?? reroute.reasoning ?? ""
+							}`,
+						),
+					],
+				},
+			},
+			{
+				object: "block",
+				type: "callout",
+				callout: {
+					icon: { type: "emoji", emoji: "🔀" },
+					rich_text: [rt(`Rerouted at ${hhmm} — ${alert.event}`)],
+				},
+			},
+		] as never,
+	});
 }
