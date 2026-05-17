@@ -6,7 +6,7 @@ import type {
 	WeatherAlert,
 } from "../shared/types.js";
 import { rerouteForCondition } from "../brain/rerouteForCondition.js";
-import { toJson } from "./_jsonValue.js";
+import { safeCall } from "./_safeCall.js";
 
 interface RerouteInput {
 	day: string;
@@ -47,13 +47,13 @@ export const rerouteForConditionTool = {
 				"Optional JSON array of Stop objects as alternatives near the affected area.",
 			),
 	}),
-	execute: async (input: RerouteInput, _ctx: CapabilityContext) => {
-		const day = parse<ItineraryDay>("day", input.day);
-		const alert = parse<WeatherAlert>("alert", input.alert);
-		const alternatives = input.alternatives
-			? parse<Stop[]>("alternatives", input.alternatives)
-			: [];
-		const result = await rerouteForCondition(day, alert, alternatives);
-		return toJson(result);
-	},
+	execute: async (input: RerouteInput, _ctx: CapabilityContext) =>
+		safeCall("rerouteForConditionTool", async () => {
+			const day = parse<ItineraryDay>("day", input.day);
+			const alert = parse<WeatherAlert>("alert", input.alert);
+			const alternatives = input.alternatives
+				? parse<Stop[]>("alternatives", input.alternatives)
+				: [];
+			return rerouteForCondition(day, alert, alternatives);
+		}),
 } as const;

@@ -1,7 +1,7 @@
 import { j } from "@notionhq/workers/schema-builder";
 import type { CapabilityContext } from "@notionhq/workers";
 import { scenicDetours } from "../brain/scenicDetours.js";
-import { toJson } from "./_jsonValue.js";
+import { safeCall } from "./_safeCall.js";
 
 interface ScenicDetoursInput {
 	from: string;
@@ -32,14 +32,15 @@ export const scenicDetoursTool = {
 			.boolean()
 			.describe("If true, every detour must be safe for a leashed dog."),
 	}),
-	execute: async (input: ScenicDetoursInput, _ctx: CapabilityContext) => {
-		const detours = await scenicDetours({
-			from: input.from,
-			to: input.to,
-			interests: input.interests,
-			maxDetourMiles: input.maxDetourMiles,
-			dogFriendly: input.dogFriendly,
-		});
-		return toJson({ detours });
-	},
+	execute: async (input: ScenicDetoursInput, _ctx: CapabilityContext) =>
+		safeCall("scenicDetoursTool", async () => {
+			const detours = await scenicDetours({
+				from: input.from,
+				to: input.to,
+				interests: input.interests,
+				maxDetourMiles: input.maxDetourMiles,
+				dogFriendly: input.dogFriendly,
+			});
+			return { detours };
+		}),
 } as const;
