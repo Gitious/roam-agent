@@ -11,11 +11,13 @@ import { structuredCallWithUsage, WEB_SEARCH_TOOL } from "./anthropic.js";
 import { startTimer, logWarn } from "./logger.js";
 import { PLAN_TRIP_SYSTEM, PLAN_TRIP_USER } from "./prompts.js";
 import { PLAN_TRIP_SCHEMA } from "./schemas.js";
+import { packingListsForAll } from "./packingListFor.js";
 import { restaurantsFor } from "./restaurantsFor.js";
 import { scenicDetours } from "./scenicDetours.js";
 
 const FN = "planTrip";
 const LONG_DRIVE_THRESHOLD_MIN = 120;
+const ENRICH_DAY_CONCURRENCY = 2;
 
 type PlanTripResult = Awaited<ReturnType<PlanTripFn>>;
 
@@ -69,6 +71,52 @@ function mainMealLocation(day: ItineraryDay): string {
 	const mealStop = day.stops.find((s) => s.category === "meal");
 	if (mealStop) return mealStop.name;
 	return day.endLocation;
+}
+
+async function mapLimit<T, R>(
+	items: T[],
+	limit: number,
+	fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const out: R[] = new Array(items.length);
+	let next = 0;
+	const workers = Array.from(
+		{ length: Math.min(limit, items.length) },
+		async () => {
+			while (next < items.length) {
+				const idx = next++;
+				out[idx] = await fn(items[idx]);
+			}
+		},
+	);
+	await Promise.all(workers);
+	return out;
+}
+
+async function generatePackingLists(
+	brief: TripBrief,
+	days: ItineraryDay[],
+	fallback: PlanTripResult["packingLists"],
+): Promise<PlanTripResult["packingLists"]> {
+	const travelers = [...brief.travelers, ...brief.pets];
+	if (travelers.length === 0) return fallback ?? [];
+
+	try {
+		return await packingListsForAll(travelers, {
+			destinations: [
+				brief.origin.name,
+				...brief.destinations.map((d) => d.name),
+			].filter(Boolean),
+			weatherByDay: days.map((d) => `Day ${d.dayNumber}: ${d.weatherSummary}`),
+			interests: brief.interests,
+			durationDays: days.length,
+		});
+	} catch (err) {
+		logWarn(FN, "packingListsForAll failed; using base planTrip packing lists", {
+			error: { name: (err as Error).name, message: (err as Error).message },
+		});
+		return fallback ?? [];
+	}
 }
 
 async function enrichDay(
@@ -156,10 +204,22 @@ export const planTrip: PlanTripFn = async (brief) => {
 			maxTokens: 12_288,
 		});
 
-		const baseDays = baseResult.value.days.map(normalizeDay);
+		const expectedDays = Number.isFinite(days)
+			? Math.round(days)
+			: baseResult.value.days.length;
+		const clamped = baseResult.value.days.slice(0, expectedDays);
+		if (clamped.length !== baseResult.value.days.length) {
+			logWarn(FN, "model returned wrong day count; clamped", {
+				modelReturned: baseResult.value.days.length,
+				expected: expectedDays,
+			});
+		}
+		const baseDays = clamped.map(normalizeDay);
 
-		const enriched = await Promise.all(
-			baseDays.map((d) => enrichDay(d, brief)),
+		const enriched = await mapLimit(
+			baseDays,
+			ENRICH_DAY_CONCURRENCY,
+			(d) => enrichDay(d, brief),
 		);
 
 		const finalDays = enriched.map((e) => e.day);
@@ -167,6 +227,11 @@ export const planTrip: PlanTripFn = async (brief) => {
 			e.picks.length > 0
 				? e.picks
 				: (baseResult.value.restaurants?.[i] ?? []),
+		);
+		const packingLists = await generatePackingLists(
+			brief,
+			finalDays,
+			baseResult.value.packingLists ?? [],
 		);
 
 		const totalTokens =
@@ -177,13 +242,14 @@ export const planTrip: PlanTripFn = async (brief) => {
 			attempts: baseResult.attempts,
 			daysProduced: finalDays.length,
 			restaurantsPerDay: restaurants.map((r) => r.length),
+			packingListsProduced: packingLists.length,
 			fannedOutDays: enriched.length,
 			baseTokensTotal: totalTokens,
 		});
 
 		return {
 			days: finalDays,
-			packingLists: baseResult.value.packingLists ?? [],
+			packingLists,
 			restaurants,
 		};
 	} catch (err) {

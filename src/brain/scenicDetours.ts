@@ -3,6 +3,7 @@ import { structuredCallWithUsage, WEB_SEARCH_TOOL } from "./anthropic.js";
 import { startTimer } from "./logger.js";
 import { SCENIC_DETOURS_SYSTEM, SCENIC_DETOURS_USER } from "./prompts.js";
 import { SCENIC_DETOURS_SCHEMA } from "./schemas.js";
+import { normalizeUrl } from "./normalizeUrl.js";
 
 const FN = "scenicDetours";
 
@@ -40,13 +41,24 @@ export async function scenicDetours(
 			tools: [WEB_SEARCH_TOOL],
 			maxTokens: 4096,
 		});
+		const VALID_SOURCES = new Set<ScenicDetour["source"]>([
+			"google_places",
+			"reddit",
+			"yelp",
+			"synthesized",
+		]);
+		const detours: ScenicDetour[] = result.value.detours.map((d) => ({
+			...d,
+			mapsUrl: normalizeUrl(d.mapsUrl),
+			source: VALID_SOURCES.has(d.source) ? d.source : "synthesized",
+		}));
 		timer.end({
 			model: result.model,
 			tokenUsage: result.tokenUsage,
 			attempts: result.attempts,
-			detoursReturned: result.value.detours.length,
+			detoursReturned: detours.length,
 		});
-		return result.value.detours;
+		return detours;
 	} catch (err) {
 		timer.error(err);
 		throw err;
