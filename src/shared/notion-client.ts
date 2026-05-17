@@ -261,7 +261,15 @@ interface ResolvedTargets {
 	people?: TargetSchema;
 }
 
-const targetsCache = new Map<string, ResolvedTargets>();
+// Short TTL so newly-added Trips relations (e.g. a freshly-created Pet
+// Profiles / People relation) are picked up on the next click instead of
+// being masked by a warm worker's stale schema. Warm within a single run
+// (clicks are minutes apart), re-discovered across runs.
+const SCHEMA_TTL_MS = 60_000;
+const targetsCache = new Map<
+	string,
+	{ targets: ResolvedTargets; at: number }
+>();
 
 type AnyProps = Record<string, { type: string; name?: string; [k: string]: unknown }>;
 
@@ -320,7 +328,9 @@ async function resolveTargets(tripPageId: string): Promise<{
 	}
 
 	const cached = targetsCache.get(tripsDataSourceId);
-	if (cached) return { tripsDataSourceId, targets: cached };
+	if (cached && Date.now() - cached.at < SCHEMA_TTL_MS) {
+		return { tripsDataSourceId, targets: cached.targets };
+	}
 
 	const tripsDs = await notion.dataSources.retrieve({
 		data_source_id: tripsDataSourceId,
@@ -371,7 +381,7 @@ async function resolveTargets(tripPageId: string): Promise<{
 		targets.people = await retrieveSchema(peopleDsId, tripsDataSourceId);
 	}
 
-	targetsCache.set(tripsDataSourceId, targets);
+	targetsCache.set(tripsDataSourceId, { targets, at: Date.now() });
 	return { tripsDataSourceId, targets };
 }
 
