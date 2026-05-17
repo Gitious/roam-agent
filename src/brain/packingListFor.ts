@@ -3,7 +3,7 @@ import type {
 	Traveler,
 	PetProfile,
 } from "../shared/types.js";
-import { structuredCall, HAIKU_MODEL } from "./anthropic.js";
+import { structuredCallWithUsage, HAIKU_MODEL } from "./anthropic.js";
 import { startTimer } from "./logger.js";
 import { PACKING_LIST_SYSTEM, PACKING_LIST_USER } from "./prompts.js";
 import { PACKING_LIST_SCHEMA } from "./schemas.js";
@@ -37,7 +37,7 @@ export async function packingListFor(
 		destinationCount: context.destinations.length,
 	});
 	try {
-		const result = await structuredCall<PackingList>({
+		const result = await structuredCallWithUsage<PackingList>({
 			functionName: FN,
 			model: HAIKU_MODEL,
 			system: PACKING_LIST_SYSTEM,
