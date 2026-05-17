@@ -1,7 +1,9 @@
 /**
  * Persists a planTrip result into Notion: one page per itinerary day
  * (with stops, weather alerts, restaurant bullets, and the Maps URL) and
- * one page per packing list, all related back to the Trip row.
+ * one page per packing list, all related back to the Trip row. After the
+ * day and packing writes, a best-effort concierge "hero summary" callout is
+ * written to the top of the Trip page (failures here never block the write).
  */
 
 import type { ItineraryDay, PackingList, RestaurantPick } from "../shared/types.js";
@@ -9,8 +11,11 @@ import {
 	createItineraryDay,
 	createPackingList,
 	clearGeneratedPagesForTrip,
+	getTripById,
+	writeTripHeroSummary,
 	mapLimit,
 } from "../shared/notion-client.js";
+import { tripSummary } from "../brain/tripSummary.js";
 
 /** Max Notion writes in flight; the SDK retries 429s, ~4 is safely fast. */
 const WRITE_CONCURRENCY = 4;
@@ -80,6 +85,21 @@ export async function writeItinerary(
 			}
 		},
 	);
+
+	// Best-effort concierge hero summary on the Trip page. This is polish
+	// only — any failure must never block or fail the itinerary write, and
+	// the returned WriteItineraryResult is unaffected.
+	try {
+		const brief = await getTripById(tripId);
+		const summary = await tripSummary(brief);
+		await writeTripHeroSummary(tripId, summary);
+	} catch (err) {
+		console.warn(
+			`writeItinerary: hero summary skipped for trip ${tripId} (continuing): ${
+				err instanceof Error ? err.message : String(err)
+			}`,
+		);
+	}
 
 	return { dayPageIds, packingPageIds };
 }
