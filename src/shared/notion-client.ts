@@ -16,7 +16,7 @@
  *
  * Target databases (Itinerary Days / Packing Lists) are discovered at
  * runtime from the Trips data source's relation properties and cached per
- * process. Env overrides: NOTION_ITINERARY_DAYS_DS, NOTION_PACKING_LISTS_DS.
+ * process. Env overrides: ROAM_ITINERARY_DAYS_DS, ROAM_PACKING_LISTS_DS (NOTION_ prefix is reserved by the platform).
  */
 
 import { Client } from "@notionhq/client";
@@ -482,16 +482,16 @@ async function resolveTargets(tripPageId: string): Promise<{
 	);
 
 	const itineraryDsId =
-		process.env.NOTION_ITINERARY_DAYS_DS ??
+		process.env.ROAM_ITINERARY_DAYS_DS ??
 		(await relTargetDsId(bucketRel.itinerary));
 	const packingDsId =
-		process.env.NOTION_PACKING_LISTS_DS ??
+		process.env.ROAM_PACKING_LISTS_DS ??
 		(await relTargetDsId(bucketRel.packing));
 	const petProfilesDsId =
-		process.env.NOTION_PET_PROFILES_DS ??
+		process.env.ROAM_PET_PROFILES_DS ??
 		(await relTargetDsId(bucketRel.pet));
 	const peopleDsId =
-		process.env.NOTION_PEOPLE_DS ?? (await relTargetDsId(bucketRel.people));
+		process.env.ROAM_PEOPLE_DS ?? (await relTargetDsId(bucketRel.people));
 
 	const targets: ResolvedTargets = {};
 	if (itineraryDsId) {
@@ -807,7 +807,7 @@ export async function createItineraryDay(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the Itinerary Days data source from the Trips relations. " +
-				"Set NOTION_ITINERARY_DAYS_DS to override.",
+				"Set ROAM_ITINERARY_DAYS_DS to override.",
 		);
 	}
 
@@ -887,7 +887,7 @@ export async function createPackingList(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the Packing Lists data source from the Trips relations. " +
-				"Set NOTION_PACKING_LISTS_DS to override.",
+				"Set ROAM_PACKING_LISTS_DS to override.",
 		);
 	}
 
@@ -939,7 +939,7 @@ export async function createPetProfile(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the Pet Profiles data source. Add a Trips → Pet " +
-				"Profiles relation (or set NOTION_PET_PROFILES_DS).",
+				"Profiles relation (or set ROAM_PET_PROFILES_DS).",
 		);
 	}
 
@@ -999,7 +999,7 @@ export async function writePetProfiles(
 	if (!targets.petProfiles) {
 		console.warn(
 			`writePetProfiles: no Pet Profiles relation on Trips — skipping ${pets.length} pet(s) for trip ${tripId}. ` +
-				"Add a Trips → Pet Profiles relation column (or NOTION_PET_PROFILES_DS) to enable.",
+				"Add a Trips → Pet Profiles relation column (or ROAM_PET_PROFILES_DS) to enable.",
 		);
 		return [];
 	}
@@ -1089,7 +1089,7 @@ export async function createPerson(
 	if (!schema) {
 		throw new Error(
 			"Could not resolve the People data source. Add a Trips → People " +
-				"relation (or set NOTION_PEOPLE_DS).",
+				"relation (or set ROAM_PEOPLE_DS).",
 		);
 	}
 
@@ -1159,7 +1159,7 @@ export async function writePeople(
 	if (!targets.people) {
 		console.warn(
 			`writePeople: no People relation on Trips — skipping ${travelers.length} traveler(s) for trip ${tripId}. ` +
-				"Add a Trips → People relation column (or NOTION_PEOPLE_DS) to enable.",
+				"Add a Trips → People relation column (or ROAM_PEOPLE_DS) to enable.",
 		);
 		return [];
 	}
