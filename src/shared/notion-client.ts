@@ -493,35 +493,36 @@ async function resolveTargets(tripPageId: string): Promise<{
 	const peopleDsId =
 		process.env.ROAM_PEOPLE_DS ?? (await relTargetDsId(bucketRel.people));
 
+	// Resilient: a missing/unshared target DB must only disable THAT target,
+	// never crash the whole Plan Trip (itinerary/packing). Each schema
+	// retrieve is isolated.
 	const targets: ResolvedTargets = {};
-	if (itineraryDsId) {
-		targets.itineraryDays = await retrieveSchema(
-			itineraryDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
-	if (packingDsId) {
-		targets.packingLists = await retrieveSchema(
-			packingDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
-	if (petProfilesDsId) {
-		targets.petProfiles = await retrieveSchema(
-			petProfilesDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
-	if (peopleDsId) {
-		targets.people = await retrieveSchema(
-			peopleDsId,
-			tripsDataSourceId,
-			tripsDatabaseId,
-		);
-	}
+	const safeSchema = async (
+		dsId: string | undefined,
+		label: string,
+	): Promise<TargetSchema | undefined> => {
+		if (!dsId) return undefined;
+		try {
+			return await retrieveSchema(dsId, tripsDataSourceId, tripsDatabaseId);
+		} catch (err) {
+			console.warn(
+				`resolveTargets: ${label} schema retrieve failed for ds=${dsId} (target disabled; is it shared with the connection?): ${
+					err instanceof Error ? err.message : String(err)
+				}`,
+			);
+			return undefined;
+		}
+	};
+	const [iSchema, pSchema, petSchema, peoSchema] = await Promise.all([
+		safeSchema(itineraryDsId, "itineraryDays"),
+		safeSchema(packingDsId, "packingLists"),
+		safeSchema(petProfilesDsId, "petProfiles"),
+		safeSchema(peopleDsId, "people"),
+	]);
+	if (iSchema) targets.itineraryDays = iSchema;
+	if (pSchema) targets.packingLists = pSchema;
+	if (petSchema) targets.petProfiles = petSchema;
+	if (peoSchema) targets.people = peoSchema;
 
 	targetsCache.set(tripsDataSourceId, { targets, at: Date.now() });
 	return { tripsDataSourceId, targets };
