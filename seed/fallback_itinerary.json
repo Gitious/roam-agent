@@ -1,0 +1,43 @@
+{
+  "days": [
+    {
+      "dayNumber": 1, "date": "2026-05-17",
+      "startLocation": "San Francisco, CA", "endLocation": "Page, AZ",
+      "stops": [
+        { "name": "Tehachapi Loop overlook", "category": "scenic", "petFriendly": true, "reason": "leg-stretch + photography" },
+        { "name": "Barstow Station", "category": "meal", "petFriendly": true, "reason": "vegetarian options confirmed" },
+        { "name": "Hoover Dam quick walk", "category": "scenic", "petFriendly": true, "reason": "engineering marvel, Buddy can walk" },
+        { "name": "Lake Powell Resort", "category": "hotel", "petFriendly": true, "reason": "pet-friendly room confirmed" }
+      ],
+      "driveTimeMinutes": 660, "driveTimeWithTrafficMinutes": 720,
+      "weatherSummary": "Sunny 70-85F", "weatherAlerts": [],
+      "mapsUrl": "https://www.google.com/maps/dir/?api=1&origin=San+Francisco+CA&destination=Page+AZ&waypoints=Tehachapi+CA|Barstow+CA|Hoover+Dam&travelmode=driving"
+    },
+    {
+      "dayNumber": 2, "date": "2026-05-18",
+      "startLocation": "Page, AZ", "endLocation": "Bryce Canyon, UT",
+      "stops": [
+        { "name": "Horseshoe Bend overlook", "category": "scenic", "petFriendly": true, "reason": "paved, leashed dogs OK" },
+        { "name": "Antelope Canyon rim", "category": "activity", "petFriendly": true, "reason": "iconic" },
+        { "name": "Sego Restaurant Kanab", "category": "meal", "petFriendly": true, "reason": "vegetarian + GF menu" },
+        { "name": "Navajo Loop trailhead", "category": "activity", "petFriendly": false, "reason": "afternoon hike" },
+        { "name": "Best Western Plus Ruby's Inn", "category": "hotel", "petFriendly": true, "reason": "pet fee waived" }
+      ],
+      "driveTimeMinutes": 165, "driveTimeWithTrafficMinutes": 180,
+      "weatherSummary": "Morning sun, afternoon storms possible", "weatherAlerts": [],
+      "mapsUrl": "https://www.google.com/maps/dir/?api=1&origin=Page+AZ&destination=Bryce+Canyon+UT&waypoints=Horseshoe+Bend|Kanab+UT&travelmode=driving"
+    },
+    {
+      "dayNumber": 3, "date": "2026-05-19",
+      "startLocation": "Bryce Canyon, UT", "endLocation": "Bryce Canyon",
+      "stops": [
+        { "name": "Sunrise Point", "category": "scenic", "petFriendly": true, "reason": "best sunrise" },
+        { "name": "Mossy Cave Trail", "category": "activity", "petFriendly": true, "reason": "only Bryce trail dogs allowed" },
+        { "name": "Bryce Canyon Coffee Co.", "category": "coffee", "petFriendly": true, "reason": "matches interests" }
+      ],
+      "driveTimeMinutes": 40, "driveTimeWithTrafficMinutes": 45,
+      "weatherSummary": "Clear 55-70F", "weatherAlerts": [],
+      "mapsUrl": "https://www.google.com/maps/dir/?api=1&origin=Bryce+Canyon+UT&destination=Bryce+Canyon+UT&waypoints=Sunrise+Point|Mossy+Cave+Trail&travelmode=driving"
+    }
+  ]
+}
