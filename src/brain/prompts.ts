@@ -9,7 +9,7 @@ Hard requirements:
 - If pets are in the brief, every day must include at least one pet-friendly outdoor break for every ~3 hours of driving. Aim for at least one pet-friendly stop per day even on short days.
 - Restaurant recommendations must strictly honor the dietary array. Every pick must satisfy EVERY dietary need in the array, not just one. If "vegetarian" or "vegan" is in dietary, NEVER recommend a steakhouse, BBQ joint, smokehouse, barbecue joint, churrascaria, butcher shop, burger joint, or any restaurant where vegetarian options are limited to "sides".
 - Drive times are road-driving estimates in minutes. Estimate driveTimeWithTrafficMinutes as slightly higher than driveTimeMinutes.
-- Use the web_search tool to ground scenic stops, restaurant picks, pet-friendly stops, and approximate drive times in real-world data. Search for things like "dog friendly hiking near {place}", "best vegetarian restaurants {place}", "scenic stops between {a} and {b}".
+- Use your model knowledge of geography and typical road-trip routing for the STRUCTURE (day splits, stop ordering/logic, approximate drive times). Real, current restaurants, scenic detours, and pet-friendly stops are researched with live web_search and merged in AFTER this step by specialized functions — produce sensible best-effort placeholders for those; they will be overwritten with real data. Prioritize correct routing and day structure.
 - Leave mapsUrl as an empty string in each day — the caller will fill it in.
 - Return JSON that matches the provided schema exactly. No prose outside the JSON.${FALLBACK_NOTE}`;
 
@@ -61,11 +61,7 @@ export const PLAN_TRIP_USER = (args: {
 }): string => `TRIP BRIEF:
 ${args.tripBrief}
 
-Use the web_search tool to research:
-- Scenic stops along the route
-- Pet-friendly outdoor breaks (if pets are listed)
-- Restaurants matching dietary restrictions at each major stop
-- Approximate drive times between major waypoints
+From your model knowledge of geography and typical road-trip patterns, produce the day-by-day STRUCTURE: correct day splits, stops ordered with a 1-sentence reason each, approximate drive times, and pet/dietary requirements applied structurally. Restaurants and scenic detours are enriched with real, current web data immediately after this step — best-effort placeholders for those are fine; prioritize correct routing and day structure.
 
 Then produce the full itinerary JSON.`;
 

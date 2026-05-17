@@ -7,7 +7,7 @@ import type {
 	TripBrief,
 } from "../shared/types.js";
 import { buildDayMapsUrl } from "../shared/mapsUrl.js";
-import { structuredCallWithUsage, WEB_SEARCH_TOOL } from "./anthropic.js";
+import { structuredCallWithUsage } from "./anthropic.js";
 import { startTimer, logWarn } from "./logger.js";
 import { PLAN_TRIP_SYSTEM, PLAN_TRIP_USER } from "./prompts.js";
 import { PLAN_TRIP_SCHEMA } from "./schemas.js";
@@ -200,7 +200,10 @@ export const planTrip: PlanTripFn = async (brief) => {
 			system: PLAN_TRIP_SYSTEM,
 			user: PLAN_TRIP_USER({ tripBrief: tripBriefStr }),
 			schema: PLAN_TRIP_SCHEMA,
-			tools: [WEB_SEARCH_TOOL],
+			// No web_search on the structural pass: route/day-split/drive-time
+			// is reasoning, not search. Real restaurants & scenic detours are
+			// web-searched right after in enrichDay() — quality unchanged,
+			// ~40-60s of redundant/discarded structural search removed.
 			maxTokens: 12_288,
 		});
 
