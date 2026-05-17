@@ -1281,6 +1281,49 @@ async function listAllChildren(blockId: string): Promise<Array<Json & { id: stri
 }
 
 /**
+ * Write (or rewrite) the concierge "hero summary" callout at the top of a
+ * Trip database row's page body.
+ *
+ * Notion's block-append API has no insert-before / prepend primitive, so a
+ * true "prepend" is emulated by first deleting any prior 🌅 hero callout and
+ * then appending a fresh one. A Trip database row's page body is otherwise
+ * empty (all trip data lives in related rows), so the single appended callout
+ * renders at the very top. Deleting prior 🌅 callouts first also keeps this
+ * idempotent across repeated Plan Trip clicks — re-clicks replace, never stack.
+ */
+export async function writeTripHeroSummary(
+	tripId: string,
+	summary: string,
+): Promise<void> {
+	const notion = getNotionClient();
+	const children = await listAllChildren(tripId);
+	for (const b of children) {
+		if (b.type !== "callout") continue;
+		const callout = (b as { callout?: { icon?: unknown } }).callout;
+		const icon = callout?.icon as
+			| { type?: string; emoji?: string }
+			| undefined;
+		if (icon?.type === "emoji" && icon.emoji === "🌅") {
+			await notion.blocks.delete({ block_id: b.id });
+		}
+	}
+	await notion.blocks.children.append({
+		block_id: tripId,
+		children: [
+			{
+				object: "block",
+				type: "callout",
+				callout: {
+					icon: { type: "emoji", emoji: "🌅" },
+					color: "blue_background",
+					rich_text: [rt(summary)],
+				},
+			},
+		] as never,
+	});
+}
+
+/**
  * Find the Itinerary Day Notion page for a given trip + day number by
  * querying the Itinerary Days data source on its back-relation to the Trip.
  */
