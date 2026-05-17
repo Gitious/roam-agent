@@ -1,0 +1,21 @@
+{
+    "id": "0f685b84-d861-4bcd-b320-b461c9533e12",
+    "title": "SF → Page → Bryce Canyon Road Trip",
+    "startDate": "2026-05-17",
+    "endDate": "2026-05-19",
+    "travelers": [
+      { "name": "Varun", "dietary": ["vegetarian"] },
+      { "name": "Iman", "dietary": ["gluten_free"] }
+    ],
+    "pets": [
+      { "name": "Buddy", "species": "dog", "breed": "Golden Retriever", "weightLb": 40, "ageYears": 4 }
+    ],
+    "transportMode": "car",
+    "origin": { "name": "San Francisco, CA", "lat": 37.7749, "lng": -122.4194 },
+    "destinations": [
+      { "name": "Page, AZ", "lat": 36.9147, "lng": -111.4558 },
+      { "name": "Bryce Canyon, UT", "lat": 37.5930, "lng": -112.1871 }
+    ],
+    "interests": ["hiking", "photography", "easy access to coffee"],
+    "dietary": ["vegetarian", "gluten_free"]
+  }
