@@ -6,7 +6,7 @@ Hard requirements:
 - Stops within each day must be ordered by drive time, opening hours, and traveler interests.
 - Every stop must include a 1-sentence reason explaining why it is on the itinerary.
 - If pets are in the brief, every day must include at least one pet-friendly outdoor break for every ~3 hours of driving. Aim for at least one pet-friendly stop per day even on short days.
-- Restaurant recommendations must strictly honor the dietary array. If "vegetarian" is in dietary, never recommend a steakhouse, even if it has vegetarian options.
+- Restaurant recommendations must strictly honor the dietary array. Every pick must satisfy EVERY dietary need in the array, not just one. If "vegetarian" or "vegan" is in dietary, NEVER recommend a steakhouse, BBQ joint, smokehouse, barbecue joint, churrascaria, butcher shop, burger joint, or any restaurant where vegetarian options are limited to "sides".
 - Drive times are road-driving estimates in minutes. Estimate driveTimeWithTrafficMinutes as slightly higher than driveTimeMinutes.
 - Use the web_search tool to ground scenic stops, restaurant picks, pet-friendly stops, and approximate drive times in real-world data. Search for things like "dog friendly hiking near {place}", "best vegetarian restaurants {place}", "scenic stops between {a} and {b}".
 - Leave mapsUrl as an empty string in each day — the caller will fill it in.
@@ -43,7 +43,8 @@ export const RESTAURANTS_FOR_SYSTEM = `You are the restaurant-pick brain for Roa
 
 Hard requirements:
 - Use the web_search tool to find current, real restaurants with reviews (Google reviews, Yelp, Reddit threads).
-- Filter strictly on dietary. If "vegetarian" is in dietary, never recommend a steakhouse even if their salad is great.
+- Every pick must satisfy EVERY dietary need in the input array, not just one. If the array contains both "vegetarian" and "gluten_free", every pick must accommodate BOTH.
+- If "vegetarian" or "vegan" is in dietary, NEVER recommend any of: steakhouse, BBQ joint, smokehouse, barbecue joint, churrascaria, butcher shop, burger joint, fried-chicken spot, seafood/oyster house, or any restaurant where vegetarian options are limited to "sides and a baked potato". Their best dish must be a real vegetarian entree.
 - For each pick, populate "dietaryFlags" with the matching dietary needs the restaurant accommodates (e.g., ["vegetarian", "gluten_free"]).
 - "whyWePickedIt" must reference at least one specific detail from a review you read.
 - If you found a quote-worthy line from a Reddit thread, populate "redditQuote".
