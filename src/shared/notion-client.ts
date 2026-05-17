@@ -212,6 +212,42 @@ function firstOfType(schema: TargetSchema, type: string): string | undefined {
 	return schema.byType[type]?.[0];
 }
 
+/** Find a property of `type` whose name contains any candidate (case-insensitive). */
+function pick(
+	schema: TargetSchema,
+	type: string,
+	candidates: string[],
+): string | undefined {
+	const names = schema.byType[type] ?? [];
+	for (const cand of candidates) {
+		const c = cand.toLowerCase();
+		for (const name of names) {
+			if (name.toLowerCase().includes(c)) return name;
+		}
+	}
+	return undefined;
+}
+
+function setText(
+	props: Json,
+	schema: TargetSchema,
+	candidates: string[],
+	text: string,
+): void {
+	const name = pick(schema, "rich_text", candidates);
+	if (name && text) props[name] = { rich_text: [rt(text)] };
+}
+
+function setNumber(
+	props: Json,
+	schema: TargetSchema,
+	candidates: string[],
+	value: number,
+): void {
+	const name = pick(schema, "number", candidates);
+	if (name) props[name] = { number: value };
+}
+
 /** Caption marker that tags the machine-readable itinerary-day code block. */
 const DAY_JSON_MARKER = "roam-agent:itinerary-day-json";
 
@@ -331,18 +367,24 @@ export async function createItineraryDay(
 	if (schema.tripRelationProp) {
 		props[schema.tripRelationProp] = { relation: [{ id: tripId }] };
 	}
-	setIf(props, schema, firstOfType(schema, "date"), {
+	setIf(props, schema, pick(schema, "date", ["date"]) ?? firstOfType(schema, "date"), {
 		__type: "date",
 		date: { start: day.date },
 	});
-	setIf(props, schema, firstOfType(schema, "number"), {
-		__type: "number",
-		number: day.dayNumber,
-	});
-	setIf(props, schema, firstOfType(schema, "url"), {
+	// Deterministic number columns: Day Number vs Drive Time.
+	const dayNumProp =
+		pick(schema, "number", ["day number", "day #", "day no", "day"]) ??
+		firstOfType(schema, "number");
+	setIf(props, schema, dayNumProp, { __type: "number", number: day.dayNumber });
+	setNumber(props, schema, ["drive"], day.driveTimeWithTrafficMinutes);
+	setIf(props, schema, pick(schema, "url", ["maps", "url"]) ?? firstOfType(schema, "url"), {
 		__type: "url",
 		url: day.mapsUrl,
 	});
+	setText(props, schema, ["start location", "start loc", "from"], day.startLocation);
+	setText(props, schema, ["end location", "end loc", "destination"], day.endLocation);
+	setText(props, schema, ["weather"], day.weatherSummary);
+	if (day.notes) setText(props, schema, ["notes"], day.notes);
 
 	const created = await notion.pages.create({
 		parent: { type: "data_source_id", data_source_id: schema.dataSourceId },
