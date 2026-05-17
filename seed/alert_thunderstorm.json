@@ -1,0 +1,11 @@
+{
+    "source": "nws",
+    "severity": "warning",
+    "event": "Severe Thunderstorm Warning",
+    "description": "NWS has issued a Severe Thunderstorm Warning for Bryce Canyon, UT.",
+    "startsAt": "2026-05-18T14:00:00-06:00",
+    "endsAt": "2026-05-18T18:00:00-06:00",
+    "affectedArea": "Bryce Canyon, UT",
+    "tripId": "0f685b84-d861-4bcd-b320-b461c9533e12",
+    "affectedDay": 2
+  }
