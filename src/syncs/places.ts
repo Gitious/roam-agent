@@ -10,7 +10,10 @@ import * as Schema from "@notionhq/workers/schema";
 import * as Builder from "@notionhq/workers/builder";
 import type { SyncChangeUpsert } from "@notionhq/workers";
 import { parseTripPage } from "../tools/parseTripPage.js";
-import { getNotionClient } from "../shared/notion-client.js";
+import {
+	getNotionClient,
+	enrichBriefDestinations,
+} from "../shared/notion-client.js";
 import { structuredCall, WEB_SEARCH_TOOL, HAIKU_MODEL } from "../brain/anthropic.js";
 
 const TRIPS_DS =
@@ -134,7 +137,7 @@ export function registerPlacesSync(worker: Worker): void {
 			for (const page of results) {
 				let brief;
 				try {
-					brief = parseTripPage(page);
+					brief = enrichBriefDestinations(parseTripPage(page));
 				} catch {
 					continue;
 				}

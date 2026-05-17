@@ -17,6 +17,7 @@ import {
 	findItineraryDayPage,
 	readDayFromPage,
 	applyRerouteToDayPage,
+	enrichBriefDestinations,
 } from "../shared/notion-client.js";
 import { rerouteForCondition } from "../brain/rerouteForCondition.js";
 import { FALLBACK_PLACES } from "../surface/fallbackPlaces.js";
@@ -160,7 +161,7 @@ async function collectTripPoints(): Promise<TripPoint[]> {
 		for (const page of res.results) {
 			let brief;
 			try {
-				brief = parseTripPage(page);
+				brief = enrichBriefDestinations(parseTripPage(page));
 			} catch {
 				continue;
 			}

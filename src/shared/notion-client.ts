@@ -20,7 +20,13 @@
  */
 
 import { Client } from "@notionhq/client";
-import type { ItineraryDay, PackingList, RestaurantPick, TripBrief } from "./types.js";
+import type {
+	GeoPoint,
+	ItineraryDay,
+	PackingList,
+	RestaurantPick,
+	TripBrief,
+} from "./types.js";
 import { parseTripPage } from "../tools/parseTripPage.js";
 
 let cachedClient: Client | null = null;
@@ -40,10 +46,65 @@ export function getNotionClient(): Client {
 
 // --- Trip read -------------------------------------------------------------
 
+/**
+ * Derive destination names from a trip title when the Trips DB's
+ * Destinations field is empty (it's an unfilled relation in seeded rows,
+ * so `parseTripPage` yields none — leaving `planTrip` with no endpoint and
+ * inventing a route). Titles encode the route, e.g.
+ * "SF to Page to Bryce Canyon Road Trip" → ["Page", "Bryce Canyon"].
+ *
+ * The first segment is treated as the origin (already parsed from the
+ * Origin field) and dropped. Returns [] when nothing parseable, so the
+ * behavior degrades to exactly the pre-fix state.
+ */
+export function destinationsFromTitle(title: string): string[] {
+	if (!title) return [];
+	const cleaned = title
+		.replace(
+			/\s+(road\s*trip|roadtrip|trip|getaway|tour|loop|adventure|vacation|drive)\s*$/i,
+			"",
+		)
+		.trim();
+	const segments = cleaned
+		.split(/\s*(?:→|->|–|—|\bto\b|\bvia\b)\s*/i)
+		.map((s) => s.replace(/^[\s,–—-]+|[\s,–—-]+$/g, "").trim())
+		.filter(Boolean);
+	if (segments.length < 2) return []; // need at least origin + one destination
+	const dests = segments.slice(1);
+	// De-dupe while preserving order; cap to a sane number.
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const d of dests) {
+		const key = d.toLowerCase();
+		if (!seen.has(key)) {
+			seen.add(key);
+			out.push(d);
+		}
+	}
+	return out.slice(0, 8);
+}
+
+/**
+ * Fill `brief.destinations` from the title when empty. Mutates and returns
+ * the same brief. No-op when destinations are already present.
+ */
+export function enrichBriefDestinations(brief: TripBrief): TripBrief {
+	if (brief.destinations && brief.destinations.length > 0) return brief;
+	const names = destinationsFromTitle(brief.title);
+	if (names.length > 0) {
+		const points: GeoPoint[] = names.map((name) => ({ name, lat: 0, lng: 0 }));
+		brief.destinations = points;
+		console.log(
+			`enrichBriefDestinations: derived ${points.length} destination(s) from title "${brief.title}": ${names.join(" → ")}`,
+		);
+	}
+	return brief;
+}
+
 export async function getTripById(pageId: string): Promise<TripBrief> {
 	const notion = getNotionClient();
 	const page = await notion.pages.retrieve({ page_id: pageId });
-	return parseTripPage(page);
+	return enrichBriefDestinations(parseTripPage(page));
 }
 
 // --- Schema discovery ------------------------------------------------------
