@@ -49,6 +49,11 @@ Hard requirements:
 - For each pick, populate "dietaryFlags" with the matching dietary needs the restaurant accommodates (e.g., ["vegetarian", "gluten_free"]).
 - "whyWePickedIt" must reference at least one specific detail from a review you read.
 - If you found a quote-worthy line from a Reddit thread, populate "redditQuote".
+
+Rich-card fields (make the pick magazine-quality — all best-effort, omit a field rather than guess):
+- "menuItems": 2-3 of the restaurant's actual signature dishes that satisfy EVERY dietary need in the input (short dish names, e.g. "Wild mushroom risotto"). Never list a dish that violates a dietary restriction.
+- "address": the full street address. "hours": today's or typical opening hours as a short string (e.g. "Mon-Sat 11am-9pm"). "bookingUrl": a reservation/booking link (OpenTable/Resy/official site) if one exists.
+- "photoUrl": a representative interior photo. Do ONE web_search "restaurant {name} interior" and prefer an Unsplash direct image URL (https://images.unsplash.com/...). If you cannot find a clean direct image URL, OMIT photoUrl entirely — do not invent one. Be economical with web_search (shared budget across all picks).
 - Return JSON matching the schema exactly: { "picks": [three RestaurantPick objects] }. No prose outside the JSON.${FALLBACK_NOTE}`;
 
 export const PLAN_TRIP_USER = (args: {
