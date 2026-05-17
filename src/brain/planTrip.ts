@@ -7,7 +7,7 @@ import type {
 	TripBrief,
 } from "../shared/types.js";
 import { buildDayMapsUrl } from "../shared/mapsUrl.js";
-import { structuredCall, WEB_SEARCH_TOOL } from "./anthropic.js";
+import { structuredCallWithUsage, WEB_SEARCH_TOOL } from "./anthropic.js";
 import { startTimer, logWarn } from "./logger.js";
 import { PLAN_TRIP_SYSTEM, PLAN_TRIP_USER } from "./prompts.js";
 import { PLAN_TRIP_SCHEMA } from "./schemas.js";
@@ -147,7 +147,7 @@ export const planTrip: PlanTripFn = async (brief) => {
 
 	try {
 		const tripBriefStr = JSON.stringify(brief, null, 2);
-		const baseResult = await structuredCall<PlanTripResult>({
+		const baseResult = await structuredCallWithUsage<PlanTripResult>({
 			functionName: FN,
 			system: PLAN_TRIP_SYSTEM,
 			user: PLAN_TRIP_USER({ tripBrief: tripBriefStr }),

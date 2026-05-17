@@ -1,5 +1,5 @@
 import type { ScenicDetour } from "../shared/types.js";
-import { structuredCall, WEB_SEARCH_TOOL } from "./anthropic.js";
+import { structuredCallWithUsage, WEB_SEARCH_TOOL } from "./anthropic.js";
 import { startTimer } from "./logger.js";
 import { SCENIC_DETOURS_SYSTEM, SCENIC_DETOURS_USER } from "./prompts.js";
 import { SCENIC_DETOURS_SCHEMA } from "./schemas.js";
@@ -25,7 +25,7 @@ export async function scenicDetours(
 		dogFriendly: Boolean(input.dogFriendly),
 	});
 	try {
-		const result = await structuredCall<{ detours: ScenicDetour[] }>({
+		const result = await structuredCallWithUsage<{ detours: ScenicDetour[] }>({
 			functionName: FN,
 			system: SCENIC_DETOURS_SYSTEM,
 			user: SCENIC_DETOURS_USER({
